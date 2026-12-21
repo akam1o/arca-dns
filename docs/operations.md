@@ -58,12 +58,21 @@ requires that token during config validation.
 - `dns_queries_per_second`: Current QPS gauge
 - `arca_dns_agent_sync_has_success`: Whether the agent has ever synced successfully (1/0)
 - `arca_dns_agent_sync_stale`: Whether sync is currently stale (1/0)
+- `arca_dns_agent_dns_healthy`: Local DNS checks, independent of sync (1/0)
+- `arca_dns_agent_health_check_status{type="data"}`: Offline routing deadline check (1/0, opt-in)
+- `arca_dns_agent_rrsig_expiration_timestamp_seconds`: Earliest tracked signature expiry; omitted if none. Example PromQL alert: `arca_dns_agent_rrsig_expiration_timestamp_seconds - time() < 86400`
 - `arca_dns_agent_sync_last_success_timestamp_seconds`: Last successful sync time (unix timestamp; 0 if none)
 - `arca_dns_agent_health_status`: Overall health status (1/0)
 - `arca_dns_agent_health_check_status{type=...}`: Per-check health status (1/0)
 - `arca_dns_agent_bgp_enabled`: Whether BGP control is enabled (1/0)
 - `arca_dns_agent_bgp_routes_announced`: Whether routes are currently announced (1/0)
 - `arca_dns_agent_bgp_last_change_timestamp_seconds`: Last successful route state change (unix timestamp; omitted if never)
+
+With the [offline routing policy](architecture.md#failure-scenarios), alert on
+`arca_dns_agent_sync_stale == 1` independently of overall health. `/status`
+reports `dns_healthy`, `is_stale` and, when enabled, `data_valid` and
+`data_deadline`. `/ready` checks sync readiness only. Using it to remove
+nodes from traffic would defeat the offline policy.
 
 ### Log Monitoring
 

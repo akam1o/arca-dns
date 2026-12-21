@@ -59,12 +59,21 @@ loopback 以外の `observability.listen` は config validation でこの token 
 - `dns_queries_per_second`: 現在の QPS gauge
 - `arca_dns_agent_sync_has_success`: これまでに同期成功したことがあるか（1/0）
 - `arca_dns_agent_sync_stale`: 同期が stale かどうか（1/0）
+- `arca_dns_agent_dns_healthy`: 同期状態から独立したローカル DNS チェックの結果（1/0）
+- `arca_dns_agent_health_check_status{type="data"}`: オフライン時の経路広告期限チェック（1/0、有効化時のみ）
+- `arca_dns_agent_rrsig_expiration_timestamp_seconds`: 追跡中の最も早い署名期限（なければ省略）。残り 24 時間未満を通知する PromQL 例: `arca_dns_agent_rrsig_expiration_timestamp_seconds - time() < 86400`
 - `arca_dns_agent_sync_last_success_timestamp_seconds`: 最終同期成功時刻（unix; 無ければ 0）
 - `arca_dns_agent_health_status`: 全体ヘルス（1/0）
 - `arca_dns_agent_health_check_status{type=...}`: チェック種別ごとのヘルス（1/0）
 - `arca_dns_agent_bgp_enabled`: BGP 制御が有効か（1/0）
 - `arca_dns_agent_bgp_routes_announced`: 現在 announce 中か（1/0）
 - `arca_dns_agent_bgp_last_change_timestamp_seconds`: 最終ルート状態変更時刻（unix; 無ければ省略）
+
+[通信断時の経路広告継続](architecture.ja.md#障害シナリオ)を有効にした場合は、
+全体ヘルスとは別に `arca_dns_agent_sync_stale == 1` を監視します。`/status` には
+`dns_healthy`、`is_stale`、機能有効時には `data_valid` と `data_deadline` が表示されます。
+`/ready` は同期状態だけを判定します。通信断時も配信を続けるには、トラフィックの
+振り分けからノードを除外する判定に `/ready` を使わないでください。
 
 ### ログ監視
 

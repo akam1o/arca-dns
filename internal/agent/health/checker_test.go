@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/akam1o/arca-dns/internal/agent/bird"
 	"github.com/akam1o/arca-dns/pkg/config"
 	"github.com/miekg/dns"
 	"github.com/stretchr/testify/assert"
@@ -324,6 +325,49 @@ func TestChecker_CheckAll_AdditionalCheckFailureMakesUnhealthy(t *testing.T) {
 	assert.False(t, status.Healthy)
 	assert.True(t, status.Checks[CheckTypeQuery].Success)
 	assert.False(t, status.Checks[CheckTypeSync].Success)
+}
+
+func TestTwoSitesDuringSyncOutage(t *testing.T) {
+	logger := zap.NewNop()
+	newSite := func() (*dns.Server, func(valid, dnsUp, wantWithdraw bool)) {
+		server, addr := startTestDNSServer(t, dns.RcodeSuccess)
+		t.Cleanup(func() { _ = server.Shutdown() })
+		checker := NewCheckerWithOptions(config.HealthConfig{
+			QueryTimeout: time.Second, TestRecord: "example.com", NSDServer: addr,
+		}, CheckerOptions{CheckAuthoritative: true}, logger)
+		checker.AddCheck(func(context.Context) CheckResult {
+			return CheckResult{Type: CheckTypeSync, Advisory: true, Error: errors.New("stale")}
+		})
+		var dataValid bool
+		checker.AddCheck(func(context.Context) CheckResult {
+			return CheckResult{Type: CheckTypeData, Success: dataValid}
+		})
+		engine := NewEngine(checker, EngineConfig{FailureThreshold: 1, RecoveryThreshold: 1}, logger)
+		sm := bird.NewStateMachine(bird.StateMachineConfig{FailureThreshold: 2, RecoveryThreshold: 2}, logger)
+		return server, func(valid, dnsUp, wantWithdraw bool) {
+			t.Helper()
+			dataValid = valid
+			status := checker.CheckAll(t.Context())
+			require.Equal(t, dnsUp, status.DNSHealthy)
+			require.Equal(t, valid && dnsUp, status.Healthy)
+			require.False(t, status.Checks[CheckTypeSync].Success)
+			signal, send := engine.processHealthStatus(status)
+			require.True(t, send)
+			announce, withdraw := sm.ProcessSignal(signal)
+			require.Equal(t, wantWithdraw, withdraw)
+			require.Equal(t, valid && dnsUp, announce)
+		}
+	}
+	serverA, checkA := newSite()
+	_, checkB := newSite()
+	checkA(true, true, false)
+	checkB(true, true, false)
+	require.NoError(t, serverA.Shutdown())
+	checkA(true, false, false)
+	checkA(true, false, true)
+	checkB(true, true, false)
+	checkB(false, true, false)
+	checkB(false, true, true)
 }
 
 func TestChecker_Run(t *testing.T) {

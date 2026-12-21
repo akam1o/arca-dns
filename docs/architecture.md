@@ -297,21 +297,38 @@ type Zone struct {
 
 ### Failure Scenarios
 
-**Controller Failure**:
-- Agents continue serving (stale zones acceptable)
-- Sync marked as stale after 5 minutes
-- BGP routes stay up (agents autonomous)
+**Controller failure or network partition**:
+
+By default, exceeding `sync.max_staleness` (5 minutes) fails the routing
+health check. Local DNS can still answer after the agent withdraws routes.
+To allow longer outages, set `sync.max_offline_duration` above `max_staleness`
+on one site first. For example:
+
+```yaml
+sync:
+  max_staleness: 5m
+  max_offline_duration: 1h
+```
+
+Both timers start at the last complete sync. After 5 minutes, the sync check
+fails and `/ready` returns 503. Staleness alone does not trigger withdrawal
+until the 1-hour limit or the earliest tracked RRSIG expiry, whichever comes
+first. Normal health check intervals and withdrawal thresholds still apply.
+Local DNS failures and outstanding zone failures remain routing failures.
+After a restart the agent needs a successful sync with at least one zone.
+
+With this option enabled, the agent parses each changed zone before applying
+it. An expired RRSIG or parse error rejects the update. All zones share one
+routing decision, including when several signatures cover the same records.
+Unsigned zones use the time limit alone. This check evaluates expiration;
+it does not verify DNSSEC chains. Set the option to `0s` or omit it to
+restore the original policy.
 
 **NSD Crash**:
 - Health checks detect failure
 - State machine waits for 3 consecutive failures
 - BGP routes withdrawn
 - Auto-recovery when NSD restarts
-
-**Network Partition**:
-- Agents can't reach controller
-- Serve stale zones (marked in logs)
-- BGP routes stay up (local DNS works)
 
 **DNSSEC Key Rotation**:
 - Generate new KSK/ZSK

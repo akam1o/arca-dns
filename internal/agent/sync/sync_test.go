@@ -21,6 +21,35 @@ import (
 	"go.uber.org/zap"
 )
 
+func TestOfflineDeadline(t *testing.T) {
+	now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	const zone = "$TTL 300\n@ A 192.0.2.1\n"
+	const signed = zone +
+		"@ RRSIG A 8 2 300 20260101020000 20251231000000 123 example.com. AQID\n" +
+		"@ RRSIG A 8 2 300 20260101003000 20251231000000 456 example.com. AQID\n"
+	expiry, err := earliestSignatureExpiry("example.com", signed, now)
+	require.NoError(t, err)
+	require.Equal(t, now.Add(30*time.Minute).Unix(), expiry.Unix())
+	_, err = earliestSignatureExpiry("example.com", signed, expiry)
+	require.ErrorContains(t, err, "expired RRSIG")
+	_, err = earliestSignatureExpiry("example.com", zone+"@ RRSIG malformed\n", now)
+	require.Error(t, err)
+	unsigned, err := earliestSignatureExpiry("example.com", zone, now)
+	require.NoError(t, err)
+	require.True(t, unsigned.IsZero())
+
+	s := NewSyncer(nil, nil, config.SyncConfig{MaxOfflineDuration: time.Hour}, zap.NewNop())
+	require.Zero(t, s.DataDeadline())
+	s.recordSyncSuccess(now)
+	require.Zero(t, s.DataDeadline())
+	s.zoneStates["unsigned"] = &ZoneSyncState{}
+	require.Equal(t, now.Add(time.Hour), s.DataDeadline())
+	s.zoneStates["example.com"] = &ZoneSyncState{signatureExpiry: expiry}
+	s.recordSyncSuccess(now.Add(20 * time.Minute))
+	require.Equal(t, expiry, s.DataDeadline())
+	require.Equal(t, expiry, s.SignatureExpiry())
+}
+
 func TestSyncer_SyncAll(t *testing.T) {
 	requireTCPListener(t)
 	// Create test server

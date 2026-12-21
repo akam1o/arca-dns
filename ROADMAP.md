@@ -1,0 +1,99 @@
+# arca-dns roadmap
+
+English | [日本語](ROADMAP.ja.md)
+
+**Manage zones centrally and let each site serve DNS independently.** Operators
+should be able to choose VMs, bare metal, or Kubernetes for each point of
+presence (PoP). A site should need only outbound HTTPS to the controller for
+zone synchronization. DNS queries and local routing decisions must continue
+without a live connection to the control plane.
+
+## Starting point
+
+The [current architecture](docs/architecture.md) already separates the
+controller (zone management, DNSSEC signing, artifact distribution) from the
+agent (zone synchronization, local DNS checks, BIRD control). The controller
+has Kubernetes manifests and a Compose example. Hosts can use the existing
+[DEB/RPM packages and systemd units](docs/packaging.md).
+
+The priorities below describe planned work, in order, without release dates.
+Each milestone includes a test for completion. For installation instructions,
+see the [deployment guide](docs/deployment.md).
+
+## P0 — Keep healthy sites online during controller outages
+
+**In progress:** [bounded offline routing](docs/architecture.md#failure-scenarios)
+is available through `sync.max_offline_duration`. The agent tracks the earliest
+RRSIG expiry across all zones. Per-prefix policy, continued advertising after
+a verified rollback, and end-to-end testing with BIRD remain open.
+
+Separate three signals in agent metrics, status responses, and routing decisions:
+
+| Signal | What the agent checks |
+| --- | --- |
+| Serving health | Can the local DNS service return the expected answers? |
+| Sync health | When did the last successful sync occur? Which updates failed? |
+| Data validity | Are the active zones verified and within their serving limits, including DNSSEC signature lifetimes? |
+
+Define the following behavior for sites where the agent controls BGP:
+
+| Event | Expected behavior |
+| --- | --- |
+| Controller unreachable or sync exceeds `max_staleness` | Alert on sync health. Keep serving and advertising while serving health and data validity pass. |
+| New artifact fails verification or reload | Keep or restore the last successfully applied version. Report the failed update. |
+| Local DNS checks repeatedly fail | Withdraw routes after the failure threshold. Require the recovery threshold before advertising again. |
+| DNSSEC signatures approach expiry | Alert before expiry. Define which zones are required for each advertised prefix and withdraw an affected prefix if required data expires. |
+
+Document the policy and its migration path for existing deployments. Include
+unsigned zones, maximum offline duration, and the impact of multiple zones
+sharing one Anycast address.
+
+**Done when:** disconnect two sites from the controller for longer than
+`max_staleness`. Verify DNS answers, sync alerts, and continued advertisements
+at both sites. Stop DNS at one site and verify that only its routes disappear.
+Test expiry separately with a controlled clock.
+
+## P1 — Make VM and bare-metal deployments reproducible
+
+- Publish a tested OS and package matrix for DEB/RPM + systemd. Document
+  permissions, persistent paths, and NSD, optional Unbound, and BIRD setup.
+- Persist the last verified and successfully applied zone versions and the
+  metadata needed to restore them. Commit state atomically and record deletions
+  so a restart cannot bring back a removed zone.
+- On startup, validate local state and check DNS answers before advertising.
+  With no valid local state and no controller, keep routes withdrawn.
+- Keep one agent binary, configuration schema, and HTTPS API across deployment
+  methods. Leave process supervision and host provisioning to deployment tools.
+
+**Done when:** install and upgrade an agent on both a VM and a bare-metal
+host. Reboot each with the controller offline, verify the expected zone serials
+and routes, then reconnect and verify convergence. Repeat with missing or
+corrupt state and confirm that the node stays out of rotation.
+
+## P2 — Manage sites and automate host deployment
+
+- Introduce stable site and node IDs, labels, and per-node reporting of applied
+  versions, sync time, serving health, data validity, and route state.
+- Define zone assignment by site, including a default for existing agents.
+  Distinguish an explicit removal from an incomplete controller response.
+- Support canary updates at one site, a pause before wider rollout, rollback,
+  and maintenance withdrawal for an individual node.
+- Provide an idempotent Ansible role for packages, configuration, service
+  management, and rolling upgrades. Keep secrets out of example inventories.
+
+**Done when:** provision two sites, run the role again with no changes, and
+deploy a zone update to one site. Verify that a failed canary stops rollout,
+that rollback restores the expected DNS answers, and that draining one node
+leaves its peers serving.
+
+## P3 — Add Kubernetes as an agent deployment option
+
+- Provide a DaemonSet example using the same agent and configuration as host
+  deployments. Document host networking, port 53 ownership, BIRD socket
+  access, minimum privileges, and node-local persistence.
+- Define route withdrawal on pod termination and recovery after rescheduling.
+  Keep the Kubernetes API out of the zone synchronization and DNS query paths.
+
+**Done when:** operate a Kubernetes site and a systemd site against one
+controller. Run the same outage and recovery tests at both sites, then replace
+an agent pod and verify that it advertises only after local validation succeeds.
