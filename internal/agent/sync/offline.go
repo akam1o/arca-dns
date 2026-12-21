@@ -1,12 +1,40 @@
 package sync
 
 import (
+	"context"
+	"crypto/sha256"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
 
 	"github.com/miekg/dns"
 )
+
+var errVerifiedRollback = errors.New("previous zone restored and verified")
+
+// SetVerifyRestoredSOA registers a live authoritative check after service rollback.
+func (s *Syncer) SetVerifyRestoredSOA(fn func(context.Context, string, uint32) error) {
+	s.verifyRestoredSOA = fn
+}
+
+func (s *Syncer) verifyRollback(ctx context.Context, zone string, rejectedSerial uint32) error {
+	state := s.GetZoneState(zone)
+	if state == nil || state.LastSync.IsZero() {
+		return errors.New("no previously applied version")
+	}
+	if state.appliedSerial == rejectedSerial {
+		return errors.New("SOA serial cannot distinguish the two versions")
+	}
+	content, err := s.fileMgr.ReadZoneFile(zone)
+	if err != nil {
+		return err
+	}
+	if sha256.Sum256([]byte(content)) != state.appliedDigest {
+		return errors.New("restored file differs from previously applied version")
+	}
+	return s.verifyRestoredSOA(ctx, zone, state.appliedSerial)
+}
 
 // Parse only changed artifacts. A 304 must never extend the signature lifetime.
 func earliestSignatureExpiry(zone, content string, now time.Time) (time.Time, error) {

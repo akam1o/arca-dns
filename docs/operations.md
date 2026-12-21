@@ -58,6 +58,7 @@ requires that token during config validation.
 - `dns_queries_per_second`: Current QPS gauge
 - `arca_dns_agent_sync_has_success`: Whether the agent has ever synced successfully (1/0)
 - `arca_dns_agent_sync_stale`: Whether sync is currently stale (1/0)
+- `arca_dns_agent_sync_verified_rollbacks`: Number of failed zones with verified rollback (`verified_rollbacks` in `/status`). Alert on `arca_dns_agent_sync_failed_zones > 0` even if routing remains healthy.
 - `arca_dns_agent_dns_healthy`: Local DNS checks, independent of sync (1/0)
 - `arca_dns_agent_health_check_status{type="data"}`: Offline routing deadline check (1/0, opt-in)
 - `arca_dns_agent_rrsig_expiration_timestamp_seconds`: Earliest tracked signature expiry; omitted if none. Example PromQL alert: `arca_dns_agent_rrsig_expiration_timestamp_seconds - time() < 86400`

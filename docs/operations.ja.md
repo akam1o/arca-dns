@@ -59,6 +59,7 @@ loopback 以外の `observability.listen` は config validation でこの token 
 - `dns_queries_per_second`: 現在の QPS gauge
 - `arca_dns_agent_sync_has_success`: これまでに同期成功したことがあるか（1/0）
 - `arca_dns_agent_sync_stale`: 同期が stale かどうか（1/0）
+- `arca_dns_agent_sync_verified_rollbacks`: 同期失敗中のゾーンのうち復元を確認できた数（`/status` の `verified_rollbacks`）。経路広告の継続中も `arca_dns_agent_sync_failed_zones > 0` を監視します。
 - `arca_dns_agent_dns_healthy`: 同期状態から独立したローカル DNS チェックの結果（1/0）
 - `arca_dns_agent_health_check_status{type="data"}`: オフライン時の経路広告期限チェック（1/0、有効化時のみ）
 - `arca_dns_agent_rrsig_expiration_timestamp_seconds`: 追跡中の最も早い署名期限（なければ省略）。残り 24 時間未満を通知する PromQL 例: `arca_dns_agent_rrsig_expiration_timestamp_seconds - time() < 86400`
