@@ -1737,6 +1737,18 @@ func TestValidateAgentControllerConfigSectionNormalizesURL(t *testing.T) {
 	assert.Equal(t, "https://controller.example.com/base", cfg.Controller.URL)
 }
 
+func TestMaxOfflineDuration(t *testing.T) {
+	cfg := validAgentConfigForTest().Sync
+	require.Zero(t, cfg.MaxOfflineDuration)
+	require.NoError(t, validateAgentSyncConfig(&cfg))
+	for _, d := range []time.Duration{-time.Second, cfg.MaxStaleness - time.Second, cfg.MaxStaleness} {
+		cfg.MaxOfflineDuration = d
+		require.ErrorContains(t, validateAgentSyncConfig(&cfg), "sync.max_offline_duration")
+	}
+	cfg.MaxOfflineDuration = cfg.MaxStaleness + time.Minute
+	require.NoError(t, validateAgentSyncConfig(&cfg))
+}
+
 func TestValidateAgentSyncConfigSectionRejectsStalenessBelowInterval(t *testing.T) {
 	cfg := validAgentConfigForTest()
 	cfg.Sync.SyncInterval = time.Minute

@@ -81,7 +81,7 @@ func (e *Engine) processHealthStatus(status HealthStatus) (bird.HealthSignal, bo
 	var failureReason string
 
 	for name, check := range status.Checks {
-		if !check.Success {
+		if !check.Success && !check.Advisory {
 			// Determine if this is a hard failure or just latency
 			if name == CheckTypeLatency {
 				hasLatencyIssue = true

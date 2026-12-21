@@ -1102,6 +1102,9 @@ func validateAgentSyncConfig(cfg *SyncConfig) error {
 	if cfg.MaxStaleness < cfg.SyncInterval {
 		return fmt.Errorf("invalid sync.max_staleness: must be greater than or equal to sync.sync_interval")
 	}
+	if cfg.MaxOfflineDuration != 0 && cfg.MaxOfflineDuration <= cfg.MaxStaleness {
+		return fmt.Errorf("invalid sync.max_offline_duration: must be zero or greater than sync.max_staleness")
+	}
 	if cfg.Jitter < 0 {
 		return fmt.Errorf("invalid sync.jitter: must be non-negative")
 	}

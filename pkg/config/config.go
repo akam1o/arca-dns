@@ -714,6 +714,9 @@ type SyncConfig struct {
 	// MaxStaleness is the maximum time without successful sync before alerting
 	MaxStaleness time.Duration `mapstructure:"max_staleness"`
 
+	// MaxOfflineDuration limits routing since the last clean sync. Zero keeps MaxStaleness as the limit.
+	MaxOfflineDuration time.Duration `mapstructure:"max_offline_duration"`
+
 	// BackupVersions is the number of old zone versions to keep
 	BackupVersions int `mapstructure:"backup_versions"`
 

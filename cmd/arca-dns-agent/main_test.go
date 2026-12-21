@@ -20,6 +20,52 @@ import (
 	"go.uber.org/zap/zaptest/observer"
 )
 
+func TestSyncChecksDuringControllerOutage(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/v1/zones" {
+			_, _ = w.Write([]byte(`{"zones":[{"name":"example.com"}]}`))
+			return
+		}
+		w.Header().Set("ETag", "v1-abc123")
+		w.Header().Set("X-Zone-Serial", "2024010101")
+		w.Header().Set("X-Zone-Hash", "717fd0585d1c8d14254131e3d8ee338739570e5b078cda7e726ffd4e466f0724")
+		w.Header().Set("X-Zone-Hash8", "717fd058")
+		_, _ = w.Write([]byte("$ORIGIN example.com.\n$TTL 3600\n@ SOA ns1 admin 2024010101 3600 1800 604800 86400\n"))
+	}))
+	defer server.Close()
+	client, err := zonesync.NewClient(config.ControllerClientConfig{
+		URL: server.URL, Timeout: time.Second, RetryAttempts: 1,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	logger := zap.NewNop()
+	syncer := zonesync.NewSyncer(client, zonesync.NewFileManager(t.TempDir(), 1, logger),
+		config.SyncConfig{MaxStaleness: time.Nanosecond, MaxOfflineDuration: time.Hour, VerifyChecksums: true}, logger)
+	checker := health.NewCheckerWithOptions(config.HealthConfig{}, health.CheckerOptions{}, logger)
+	addSyncChecks(checker, syncer, true)
+	initial := checker.CheckAll(t.Context()).Checks
+	if initial[health.CheckTypeSync].Advisory || initial[health.CheckTypeData].Success {
+		t.Fatal("initial sync is mandatory")
+	}
+	if err := syncer.SyncAll(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	server.Close()
+	if err := syncer.SyncAll(t.Context()); err == nil {
+		t.Fatal("expected controller outage")
+	}
+	checks := checker.CheckAll(t.Context()).Checks
+	if !checks[health.CheckTypeSync].Advisory || !checks[health.CheckTypeData].Success {
+		t.Fatalf("expected advisory sync failure with usable data: %+v", checks)
+	}
+	legacy := health.NewCheckerWithOptions(config.HealthConfig{}, health.CheckerOptions{}, logger)
+	addSyncChecks(legacy, syncer, false)
+	if check := legacy.CheckAll(t.Context()).Checks[health.CheckTypeSync]; check.Success || check.Advisory {
+		t.Fatal("legacy policy must still gate routing on stale sync")
+	}
+}
+
 func TestReexecSelf_UsesExecutableAsArgv0(t *testing.T) {
 	origExec := execFn
 	t.Cleanup(func() { execFn = origExec })

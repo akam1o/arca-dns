@@ -19,12 +19,14 @@ const (
 	CheckTypeFullPath CheckType = "full_path"
 	CheckTypeLatency  CheckType = "latency"
 	CheckTypeSync     CheckType = "sync"
+	CheckTypeData     CheckType = "data"
 )
 
 // CheckResult contains the result of a health check.
 type CheckResult struct {
 	Type      CheckType
 	Success   bool
+	Advisory  bool // Report failures without gating routing.
 	Latency   time.Duration
 	Error     error
 	Timestamp time.Time
@@ -33,6 +35,7 @@ type CheckResult struct {
 // HealthStatus represents the overall health status.
 type HealthStatus struct {
 	Healthy      bool
+	DNSHealthy   bool
 	Checks       map[CheckType]CheckResult
 	LastCheck    time.Time
 	FailureCount int
@@ -175,10 +178,11 @@ func (c *Checker) CheckAll(ctx context.Context) HealthStatus {
 		dnsChecksRun++
 	}
 
+	dnsHealthy := healthy && dnsChecksRun > 0
 	for _, check := range c.additionalChecks {
 		result := check(ctx)
 		checks[result.Type] = result
-		healthy = healthy && result.Success
+		healthy = healthy && (result.Success || result.Advisory)
 	}
 
 	// Additional checks can gate DNS health, but cannot make a DNS-disabled
@@ -188,9 +192,10 @@ func (c *Checker) CheckAll(ctx context.Context) HealthStatus {
 	}
 
 	return HealthStatus{
-		Healthy:   healthy,
-		Checks:    checks,
-		LastCheck: time.Now(),
+		Healthy:    healthy,
+		DNSHealthy: dnsHealthy,
+		Checks:     checks,
+		LastCheck:  time.Now(),
 	}
 }
 

@@ -194,38 +194,7 @@ func runDaemon(cmd *cobra.Command, args []string) error {
 		CheckAuthoritative: cfg.NSD.Enabled,
 		CheckResolver:      cfg.Unbound.Enabled,
 	}, logger)
-	checker.AddCheck(func(ctx context.Context) health.CheckResult {
-		now := time.Now()
-		if failedZones := syncer.FailedZoneCount(); failedZones > 0 {
-			return health.CheckResult{
-				Type:      health.CheckTypeSync,
-				Success:   false,
-				Error:     fmt.Errorf("%d zone sync failures", failedZones),
-				Timestamp: now,
-			}
-		}
-		if syncer.GetLastSuccessTime().IsZero() {
-			return health.CheckResult{
-				Type:      health.CheckTypeSync,
-				Success:   false,
-				Error:     fmt.Errorf("no successful sync yet"),
-				Timestamp: now,
-			}
-		}
-		if syncer.IsStale() {
-			return health.CheckResult{
-				Type:      health.CheckTypeSync,
-				Success:   false,
-				Error:     fmt.Errorf("sync is stale"),
-				Timestamp: now,
-			}
-		}
-		return health.CheckResult{
-			Type:      health.CheckTypeSync,
-			Success:   true,
-			Timestamp: now,
-		}
-	})
+	addSyncChecks(checker, syncer, cfg.Sync.MaxOfflineDuration > 0)
 	logger.Info("Health checker initialized")
 
 	// Create BIRD BGP control components (M5)
@@ -706,6 +675,40 @@ func restoreZoneServiceReferences(ctx context.Context, zoneName string, authServ
 	return errors.Join(errs...)
 }
 
+func addSyncChecks(checker *health.Checker, syncer *zonesync.Syncer, offlineEnabled bool) {
+	checker.AddCheck(func(context.Context) health.CheckResult {
+		result := health.CheckResult{Type: health.CheckTypeSync, Timestamp: time.Now()}
+		switch failed := syncer.FailedZoneCount(); {
+		case failed > 0:
+			result.Error = fmt.Errorf("%d zone sync failures", failed)
+		case syncer.GetLastSuccessTime().IsZero():
+			result.Error = fmt.Errorf("no successful sync yet")
+		case syncer.IsStale():
+			result.Error = fmt.Errorf("sync is stale")
+			result.Advisory = offlineEnabled
+		default:
+			result.Success = true
+		}
+		return result
+	})
+	if offlineEnabled {
+		checker.AddCheck(func(context.Context) health.CheckResult {
+			now := time.Now()
+			result := health.CheckResult{Type: health.CheckTypeData, Timestamp: now}
+			deadline := syncer.DataDeadline()
+			switch {
+			case deadline.IsZero():
+				result.Error = fmt.Errorf("no synchronized zone data")
+			case !now.Before(deadline):
+				result.Error = fmt.Errorf("offline or RRSIG deadline reached: %s", deadline)
+			default:
+				result.Success = true
+			}
+			return result
+		})
+	}
+}
+
 func sendHealthStatus(ctx context.Context, statusChan chan<- health.HealthStatus, status health.HealthStatus) bool {
 	select {
 	case statusChan <- status:
@@ -773,7 +776,7 @@ func newStatusRouter(cfg *config.AgentConfig, syncer *zonesync.Syncer, checker *
 		zoneStates := syncer.GetAllZoneStates()
 		healthStatus := checker.CheckHealth(c.Request.Context())
 
-		c.JSON(http.StatusOK, gin.H{
+		status := gin.H{
 			"status":            "running",
 			"version":           version,
 			"zone_count":        len(zoneStates),
@@ -781,6 +784,7 @@ func newStatusRouter(cfg *config.AgentConfig, syncer *zonesync.Syncer, checker *
 			"last_sync":         syncer.GetLastSuccessTime(),
 			"is_stale":          syncer.IsStale(),
 			"health":            healthStatus.Healthy,
+			"dns_healthy":       healthStatus.DNSHealthy,
 			"health_checks":     len(healthStatus.Checks),
 			"last_health_check": healthStatus.LastCheck,
 			"bird_config": gin.H{
@@ -801,7 +805,12 @@ func newStatusRouter(cfg *config.AgentConfig, syncer *zonesync.Syncer, checker *
 				}
 				return false
 			}(),
-		})
+		}
+		if data, ok := healthStatus.Checks[health.CheckTypeData]; ok {
+			status["data_valid"] = data.Success
+			status["data_deadline"] = syncer.DataDeadline()
+		}
+		c.JSON(http.StatusOK, status)
 	})
 
 	// Health endpoint (simple liveness)
@@ -877,6 +886,14 @@ func newStatusRouter(cfg *config.AgentConfig, syncer *zonesync.Syncer, checker *
 		}
 
 		healthStatus := checker.CheckHealth(c.Request.Context())
+		sb.WriteString("\n# HELP arca_dns_agent_dns_healthy Local DNS checks passed (1/0).\n")
+		sb.WriteString("# TYPE arca_dns_agent_dns_healthy gauge\n")
+		fmt.Fprintf(&sb, "arca_dns_agent_dns_healthy %d\n", boolToInt(healthStatus.DNSHealthy))
+		if expiry := syncer.SignatureExpiry(); !expiry.IsZero() {
+			sb.WriteString("\n# HELP arca_dns_agent_rrsig_expiration_timestamp_seconds Earliest tracked RRSIG expiry.\n")
+			sb.WriteString("# TYPE arca_dns_agent_rrsig_expiration_timestamp_seconds gauge\n")
+			fmt.Fprintf(&sb, "arca_dns_agent_rrsig_expiration_timestamp_seconds %d\n", expiry.Unix())
+		}
 		sb.WriteString("\n# HELP arca_dns_agent_health_status Overall health status (1=healthy, 0=unhealthy).\n")
 		sb.WriteString("# TYPE arca_dns_agent_health_status gauge\n")
 		sb.WriteString(fmt.Sprintf("arca_dns_agent_health_status %d\n", boolToInt(healthStatus.Healthy)))

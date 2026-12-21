@@ -19,11 +19,12 @@ import (
 
 // ZoneSyncState tracks the current state of a zone on the agent.
 type ZoneSyncState struct {
-	ZoneName    string
-	Version     string    // ETag from controller
-	LastSync    time.Time // Last successful sync time
-	LastAttempt time.Time // Last sync attempt time
-	FailCount   int       // Consecutive failure count
+	ZoneName        string
+	Version         string    // ETag from controller
+	LastSync        time.Time // Last successful sync time
+	LastAttempt     time.Time // Last sync attempt time
+	FailCount       int       // Consecutive failure count
+	signatureExpiry time.Time // Earliest RRSIG expiration in the applied artifact, if enabled
 }
 
 // Syncer manages zone synchronization from controller to agent.
@@ -33,7 +34,7 @@ type Syncer struct {
 	config      config.SyncConfig
 	logger      *zap.Logger
 	zoneStates  map[string]*ZoneSyncState // Track state per zone
-	lastSuccess time.Time                 // Last successful sync (any zone)
+	lastSuccess time.Time                 // Last fully successful reconciliation
 	mu          sync.RWMutex              // Protects zoneStates and lastSuccess
 
 	onZoneApplied        func(ctx context.Context, zoneName string) error
@@ -417,6 +418,14 @@ func (s *Syncer) syncZone(ctx context.Context, zone ZoneInfo) error {
 
 	// Step 4: Checksum verification is done in client.FetchSignedZone
 
+	var expiry time.Time
+	if s.config.MaxOfflineDuration > 0 {
+		expiry, err = earliestSignatureExpiry(zone.Name, artifact.Content, time.Now())
+		if err != nil {
+			return fmt.Errorf("check zone signature expiry: %w", err)
+		}
+	}
+
 	// Step 5: Atomic file write
 	// Step 6: Backup old version (handled by FileManager)
 	var validate func(zonePath string) error
@@ -454,6 +463,7 @@ func (s *Syncer) syncZone(ctx context.Context, zone ZoneInfo) error {
 	s.mu.Lock()
 	state := s.getOrCreateStateLocked(zone.Name)
 	state.Version = artifact.ETag
+	state.signatureExpiry = expiry
 	s.mu.Unlock()
 
 	return nil
