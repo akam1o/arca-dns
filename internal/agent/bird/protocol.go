@@ -43,13 +43,10 @@ func (r *Response) IsError() bool {
 // Example error:
 //
 //	9001 syntax error
-//	0000
 func ParseResponse(reader io.Reader) (*Response, error) {
 	scanner := bufio.NewScanner(reader)
 	var lines []string
 	var rawLines []string
-	var lastCode int
-
 	for scanner.Scan() {
 		line := scanner.Text()
 		rawLines = append(rawLines, line)
@@ -83,12 +80,9 @@ func ParseResponse(reader io.Reader) (*Response, error) {
 
 		// Terminal line: space separator (not dash) or exactly 4 chars
 		if separator == " " {
-			// 0000 is the terminator, don't overwrite the actual status code
-			if code == 0 {
-				break
-			}
-			// Non-zero terminal line: this is the actual status code
-			lastCode = code
+			// BIRD keeps the socket open after a terminal reply, including
+			// the 0001 greeting. No additional 0000 line is required.
+			return &Response{Code: code, Lines: lines, RawText: strings.Join(rawLines, "\n")}, nil
 		}
 	}
 
@@ -96,11 +90,7 @@ func ParseResponse(reader io.Reader) (*Response, error) {
 		return nil, fmt.Errorf("read response: %w", err)
 	}
 
-	return &Response{
-		Code:    lastCode,
-		Lines:   lines,
-		RawText: strings.Join(rawLines, "\n"),
-	}, nil
+	return nil, io.ErrUnexpectedEOF
 }
 
 // ParseGreeting parses the initial BIRD greeting message.

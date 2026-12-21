@@ -1,9 +1,29 @@
 package bird
 
 import (
+	"errors"
+	"io"
 	"strings"
 	"testing"
 )
+
+func TestParseResponseStopsAtTerminalLine(t *testing.T) {
+	for _, input := range []string{"0001 BIRD ready.\n", "9001 syntax error\n", "1000-info\n0013 done\n"} {
+		resp, err := ParseResponse(io.MultiReader(strings.NewReader(input), unexpectedRead{}))
+		if err != nil || resp == nil {
+			t.Fatalf("terminal response %q: %v", input, err)
+		}
+	}
+	if _, err := ParseResponse(strings.NewReader("1000-incomplete\n")); !errors.Is(err, io.ErrUnexpectedEOF) {
+		t.Fatalf("incomplete response: %v", err)
+	}
+}
+
+type unexpectedRead struct{}
+
+func (unexpectedRead) Read([]byte) (int, error) {
+	return 0, errors.New("read past terminal line")
+}
 
 func TestParseResponse_Success(t *testing.T) {
 	input := `0001-BIRD 2.0.8 ready.
