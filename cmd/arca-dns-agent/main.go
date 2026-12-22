@@ -257,7 +257,7 @@ func runDaemon(cmd *cobra.Command, args []string) error {
 		}
 		routeManager, err = bird.NewRouteManager(birdClient, protocolNames)
 		if err != nil {
-			if birdConfigStatus.usingExisting() {
+			if birdConfigStatus.usingExisting() && !cfg.Sync.RestoreOnStart {
 				logger.Warn("BIRD route manager initialization failed while using existing BIRD runtime config; continuing DNS service without BGP control",
 					zap.Error(err))
 				routeManager = nil
@@ -270,7 +270,7 @@ func runDaemon(cmd *cobra.Command, args []string) error {
 			reconcileErr := routeManager.Reconcile(reconcileCtx)
 			reconcileCancel()
 			if reconcileErr != nil {
-				if birdConfigStatus.usingExisting() {
+				if birdConfigStatus.usingExisting() && !cfg.Sync.RestoreOnStart {
 					logger.Warn("BIRD route manager reconcile failed while using existing BIRD runtime config; continuing DNS service without BGP control",
 						zap.Error(reconcileErr))
 					routeManager = nil
@@ -294,6 +294,11 @@ func runDaemon(cmd *cobra.Command, args []string) error {
 		}
 
 		if routeManager != nil {
+			if cfg.Sync.RestoreOnStart {
+				if err := routeManager.ForceWithdrawRoutes(context.Background()); err != nil {
+					return fmt.Errorf("withdraw BIRD routes before offline recovery: %w", err)
+				}
+			}
 			// Create state machine with validation
 			// Note: State machine does the thresholding, so engine just passes through
 			smConfig := bird.StateMachineConfig{
@@ -716,6 +721,9 @@ func addSyncChecks(checker *health.Checker, syncer *zonesync.Syncer, offlineEnab
 		case failed > 0:
 			result.Error = fmt.Errorf("%d zone sync failures (%d verified rollbacks)", failed, restored)
 			result.Advisory = offlineEnabled && failed == restored
+		case syncer.Restored():
+			result.Error = fmt.Errorf("serving from offline checkpoint")
+			result.Advisory = offlineEnabled
 		case syncer.IsStale():
 			result.Error = fmt.Errorf("sync is stale")
 			result.Advisory = offlineEnabled
@@ -821,6 +829,7 @@ func newStatusRouter(cfg *config.AgentConfig, syncer *zonesync.Syncer, checker *
 			"zone_count":         len(zoneStates),
 			"failed_zones":       failed,
 			"verified_rollbacks": restored,
+			"offline_restored":   syncer.Restored(),
 			"last_sync":          syncer.GetLastSuccessTime(),
 			"is_stale":           syncer.IsStale(),
 			"health":             healthStatus.Healthy,
@@ -865,6 +874,10 @@ func newStatusRouter(cfg *config.AgentConfig, syncer *zonesync.Syncer, checker *
 
 	// Ready endpoint (readiness check)
 	router.GET("/ready", func(c *gin.Context) {
+		if syncer.Restored() {
+			c.JSON(http.StatusServiceUnavailable, gin.H{"status": "not ready", "reason": "serving from offline checkpoint"})
+			return
+		}
 		// Check if we've done at least one successful sync
 		if syncer.GetLastSuccessTime().IsZero() {
 			c.JSON(http.StatusServiceUnavailable, gin.H{
@@ -914,6 +927,9 @@ func newStatusRouter(cfg *config.AgentConfig, syncer *zonesync.Syncer, checker *
 		sb.WriteString("\n# HELP arca_dns_agent_sync_stale Whether sync is currently considered stale (1/0).\n")
 		sb.WriteString("# TYPE arca_dns_agent_sync_stale gauge\n")
 		sb.WriteString(fmt.Sprintf("arca_dns_agent_sync_stale %d\n", boolToInt(syncer.IsStale())))
+		sb.WriteString("\n# HELP arca_dns_agent_offline_restored Using a verified checkpoint pending online reconciliation.\n")
+		sb.WriteString("# TYPE arca_dns_agent_offline_restored gauge\n")
+		fmt.Fprintf(&sb, "arca_dns_agent_offline_restored %d\n", boolToInt(syncer.Restored()))
 
 		sb.WriteString("\n# HELP arca_dns_agent_sync_failed_zones Number of zones with outstanding sync failures.\n")
 		sb.WriteString("# TYPE arca_dns_agent_sync_failed_zones gauge\n")

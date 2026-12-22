@@ -19,6 +19,8 @@ sync:
   # Optional BGP limit measured from the last complete sync (not added to max_staleness).
   # Zero keeps the existing max_staleness cutoff. See docs/architecture.md before enabling.
   max_offline_duration: "0s"
+  # Requires NSD, bounded offline routing, checksum and artifact signature verification.
+  restore_on_start: false
   backup_versions: 3
   verify_checksums: true
   verify_signatures: true

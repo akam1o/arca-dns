@@ -316,7 +316,8 @@ until the 1-hour limit or the earliest tracked RRSIG expiry, whichever comes
 first. Normal health check intervals and withdrawal thresholds still apply.
 Local DNS failures remain routing failures. A failed update still blocks
 routing unless the agent verifies a successful rollback as described below.
-After a restart the agent needs a successful sync with at least one zone.
+After a restart the agent needs a successful sync with at least one zone or
+a [verified offline checkpoint](operations.md#offline-restart).
 
 If a post-apply hook fails, the agent can keep advertising after restoring
 the previous file and reloading the services. It compares the restored bytes
@@ -338,7 +339,7 @@ restore the original policy.
 
 With `bird.prefix_policies`, each prefix uses its own BIRD static protocol and
 failure/recovery thresholds. BGP sessions stay enabled. The agent starts by
-disabling these static protocols and requires one complete successful sync.
+disabling these static protocols and requires a complete sync or verified checkpoint.
 After that, each required zone has its own offline limit, measured from its
 last successful check during a periodic sync, and its own RRSIG deadline.
 Missing zones, unverified failures and expired data affect only policies that

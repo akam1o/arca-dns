@@ -725,6 +725,9 @@ type SyncConfig struct {
 	// MaxOfflineDuration limits routing since the last clean sync. Zero keeps MaxStaleness as the limit.
 	MaxOfflineDuration time.Duration `mapstructure:"max_offline_duration"`
 
+	// RestoreOnStart allows a verified local checkpoint to bootstrap routing.
+	RestoreOnStart bool `mapstructure:"restore_on_start"`
+
 	// BackupVersions is the number of old zone versions to keep
 	BackupVersions int `mapstructure:"backup_versions"`
 

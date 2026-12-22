@@ -56,6 +56,10 @@ Test expiry separately with a controlled clock.
 
 ## P1 — Make VM and bare-metal deployments reproducible
 
+**In progress:** [offline restart](docs/operations.md#offline-restart) is opt-in.
+Automated tests cover recovery, rejection of invalid state and reconnection.
+Package upgrades and host reboot tests on VMs and bare metal remain open.
+
 - Publish a tested OS and package matrix for DEB/RPM + systemd. Document
   permissions, persistent paths, and NSD, optional Unbound, and BIRD setup.
 - Persist the last verified and successfully applied zone versions and the
