@@ -21,6 +21,27 @@ import (
 	"go.uber.org/zap"
 )
 
+func TestEligibleZonesIndependentDeadlines(t *testing.T) {
+	now := time.Now()
+	s := NewSyncer(nil, nil, config.SyncConfig{MaxOfflineDuration: time.Hour}, zap.NewNop())
+	s.recordZoneSyncSuccess("A.EXAMPLE", now, true)
+	s.recordZoneSyncSuccess("b.example.", now, true)
+	require.Empty(t, s.EligibleZones(now), "require an initial full sync")
+	s.recordSyncSuccess(now)
+	s.zoneStates["A.EXAMPLE"].signatureExpiry = now.Add(time.Minute)
+	require.True(t, s.EligibleZones(now)["a.example."])
+	require.False(t, s.EligibleZones(now.Add(time.Minute))["a.example."])
+	require.True(t, s.EligibleZones(now.Add(time.Minute))["b.example."])
+	s.recordZoneSyncFailure("b.example.", now, errors.New("failed reload"))
+	require.False(t, s.EligibleZones(now)["b.example."])
+	s.recordZoneSyncFailure("b.example.", now, errVerifiedRollback)
+	require.True(t, s.EligibleZones(now)["b.example."])
+	s.recordZoneSyncSuccess("b.example.", now.Add(time.Minute), false)
+	require.False(t, s.EligibleZones(now.Add(time.Hour))["b.example."])
+	s.recordZoneSyncSuccess("b.example.", now.Add(time.Minute), true)
+	require.True(t, s.EligibleZones(now.Add(time.Hour))["b.example."])
+}
+
 func TestOfflineDeadline(t *testing.T) {
 	now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	const zone = "$TTL 300\n@ A 192.0.2.1\n"

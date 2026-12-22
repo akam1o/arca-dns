@@ -20,6 +20,23 @@ import (
 	"go.uber.org/zap/zaptest/observer"
 )
 
+func TestPrefixDNSStatusRetainsSharedFailures(t *testing.T) {
+	status := health.HealthStatus{DNSHealthy: true, Checks: map[health.CheckType]health.CheckResult{
+		health.CheckTypeQuery: {Success: true},
+		health.CheckTypeSync:  {},
+		health.CheckTypeData:  {},
+	}}
+	filtered := prefixDNSStatus(status)
+	if !filtered.Healthy || len(filtered.Checks) != 1 || len(status.Checks) != 3 {
+		t.Fatalf("expected separate DNS and monitoring checks: %+v, %+v", filtered, status)
+	}
+	status.DNSHealthy = false
+	status.Checks[health.CheckTypeQuery] = health.CheckResult{}
+	if prefixDNSStatus(status).Healthy {
+		t.Fatal("DNS failure must gate all prefixes")
+	}
+}
+
 func TestSyncChecksDuringControllerOutage(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/api/v1/zones" {

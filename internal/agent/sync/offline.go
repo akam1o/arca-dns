@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/akam1o/arca-dns/pkg/model"
 	"github.com/miekg/dns"
 )
 
@@ -58,8 +59,29 @@ func earliestSignatureExpiry(zone, content string, now time.Time) (time.Time, er
 	return earliest, parser.Err()
 }
 
-// DataDeadline is the first time the offline routing policy disallows advertising.
-// All zones on this agent currently share one BIRD routing decision.
+// EligibleZones takes a single snapshot for all prefix decisions. Each zone
+// checked successfully in SyncAll refreshes its own offline window.
+func (s *Syncer) EligibleZones(now time.Time) map[string]bool {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	eligible := make(map[string]bool)
+	if s.lastSuccess.IsZero() || s.config.MaxOfflineDuration <= 0 {
+		return eligible
+	}
+	for name, state := range s.zoneStates {
+		zone := model.NormalizeZoneName(name)
+		ok := !state.lastReconciled.IsZero() && now.Before(state.lastReconciled.Add(s.config.MaxOfflineDuration)) &&
+			(state.FailCount == 0 || state.verifiedRollback) &&
+			(state.signatureExpiry.IsZero() || now.Before(state.signatureExpiry))
+		if _, duplicate := eligible[zone]; duplicate {
+			ok = false
+		}
+		eligible[zone] = ok
+	}
+	return eligible
+}
+
+// DataDeadline is the aggregate deadline for the default, shared routing policy.
 func (s *Syncer) DataDeadline() time.Time {
 	s.mu.RLock()
 	defer s.mu.RUnlock()

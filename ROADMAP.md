@@ -23,9 +23,10 @@ see the [deployment guide](docs/deployment.md).
 ## P0 — Keep healthy sites online during controller outages
 
 **In progress:** [bounded offline routing](docs/architecture.md#failure-scenarios)
-is available through `sync.max_offline_duration`. The agent tracks the earliest
-RRSIG expiry across all zones and can keep advertising after a verified
-post-apply rollback. Per-prefix policy and end-to-end testing with BIRD remain open.
+is available through `sync.max_offline_duration`. The agent supports verified
+rollback and [per-prefix routing](docs/operations.md#per-prefix-routing).
+CI checks route isolation with two BIRD peers. A full two-site outage test
+with the controller, DNS servers and BGP peers together remains open.
 
 Separate three signals in agent metrics, status responses, and routing decisions:
 

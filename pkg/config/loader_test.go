@@ -1737,6 +1737,32 @@ func TestValidateAgentControllerConfigSectionNormalizesURL(t *testing.T) {
 	assert.Equal(t, "https://controller.example.com/base", cfg.Controller.URL)
 }
 
+func TestBIRDPrefixPolicies(t *testing.T) {
+	cfg := validAgentConfigForTest()
+	cfg.BIRD.Enabled = true
+	cfg.BIRD.PrefixPolicies = []BIRDPrefixPolicy{
+		{Prefix: "192.0.2.53/32", Protocol: "site_a", RequiredZones: []string{"Example.COM"}},
+		{Prefix: "2001:db8::/64", Protocol: "site_b", RequiredZones: []string{"example.net."}},
+	}
+	require.NoError(t, validateAgentBIRDConfig(&cfg.BIRD))
+	require.Equal(t, "example.com.", cfg.BIRD.PrefixPolicies[0].RequiredZones[0])
+	require.ErrorContains(t, ValidateAgentConfig(cfg), "sync.max_offline_duration")
+	for _, bad := range []BIRDPrefixPolicy{
+		{Prefix: "192.0.2.53/32", Protocol: "other", RequiredZones: []string{"a.test"}},
+		{Prefix: "192.0.2.54/32", Protocol: "site_a", RequiredZones: []string{"a.test"}},
+		{Prefix: "192.0.2.54/24", Protocol: "other", RequiredZones: []string{"a.test"}},
+		{Prefix: "192.0.2.54/32", Protocol: "other"},
+		{Prefix: "192.0.2.54/32", Protocol: "other", RequiredZones: []string{"a.test", "A.TEST."}},
+		{Prefix: "192.0.2.54/32", Protocol: "invalid name", RequiredZones: []string{"a.test"}},
+	} {
+		cfg.BIRD.PrefixPolicies[1] = bad
+		require.Error(t, validateAgentBIRDConfig(&cfg.BIRD), "%+v", bad)
+	}
+	cfg.BIRD.PrefixPolicies = cfg.BIRD.PrefixPolicies[:1]
+	cfg.BIRD.ConfigureOnStart.Enabled = true
+	require.ErrorContains(t, validateAgentBIRDConfig(&cfg.BIRD), "externally configured")
+}
+
 func TestMaxOfflineDuration(t *testing.T) {
 	cfg := validAgentConfigForTest().Sync
 	require.Zero(t, cfg.MaxOfflineDuration)
