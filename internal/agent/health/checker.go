@@ -107,6 +107,29 @@ func NewCheckerWithOptions(cfg config.HealthConfig, opts CheckerOptions, logger 
 	}
 }
 
+// VerifyRestoredSOA checks the local authoritative server directly, bypassing caches.
+func (c *Checker) VerifyRestoredSOA(ctx context.Context, zone string, serial uint32) error {
+	if !c.checkAuthoritative {
+		return fmt.Errorf("authoritative checks disabled")
+	}
+	name := dns.Fqdn(zone)
+	req := new(dns.Msg).SetQuestion(name, dns.TypeSOA)
+	req.RecursionDesired = false
+	client := dns.Client{Timeout: c.config.QueryTimeout}
+	resp, _, err := client.ExchangeContext(ctx, req, c.nsdServer)
+	if err != nil {
+		return err
+	}
+	if resp.Rcode != dns.RcodeSuccess || !resp.Authoritative || resp.Truncated || len(resp.Answer) != 1 {
+		return fmt.Errorf("expected one authoritative SOA answer for %s", name)
+	}
+	soa, ok := resp.Answer[0].(*dns.SOA)
+	if !ok || soa.Hdr.Class != dns.ClassINET || !strings.EqualFold(soa.Hdr.Name, name) || soa.Serial != serial {
+		return fmt.Errorf("expected restored SOA for %s with serial %d", name, serial)
+	}
+	return nil
+}
+
 // AddCheck registers an additional health check.
 // It should be called during startup before Run or CheckAll is used concurrently.
 func (c *Checker) AddCheck(fn func(context.Context) CheckResult) {

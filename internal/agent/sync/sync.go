@@ -19,12 +19,15 @@ import (
 
 // ZoneSyncState tracks the current state of a zone on the agent.
 type ZoneSyncState struct {
-	ZoneName        string
-	Version         string    // ETag from controller
-	LastSync        time.Time // Last successful sync time
-	LastAttempt     time.Time // Last sync attempt time
-	FailCount       int       // Consecutive failure count
-	signatureExpiry time.Time // Earliest RRSIG expiration in the applied artifact, if enabled
+	ZoneName         string
+	Version          string    // ETag from controller
+	LastSync         time.Time // Last successful sync time
+	LastAttempt      time.Time // Last sync attempt time
+	FailCount        int       // Consecutive failure count
+	signatureExpiry  time.Time // Earliest RRSIG expiration in the applied artifact, if enabled
+	appliedDigest    [sha256.Size]byte
+	appliedSerial    uint32
+	verifiedRollback bool
 }
 
 // Syncer manages zone synchronization from controller to agent.
@@ -42,6 +45,7 @@ type Syncer struct {
 	onZoneDeleted        func(ctx context.Context, zoneName string) error
 	onZoneDeleteRollback func(ctx context.Context, zoneName string) error
 	validateZoneFile     func(ctx context.Context, zoneName string, zonePath string) error
+	verifyRestoredSOA    func(context.Context, string, uint32) error
 }
 
 // NewSyncer creates a new zone syncer.
@@ -180,7 +184,7 @@ func (s *Syncer) SyncAll(ctx context.Context) error {
 				zap.Error(err))
 			errorCount++
 			zoneErrorCount++
-			s.recordZoneSyncFailure(zone.Name, time.Now())
+			s.recordZoneSyncFailure(zone.Name, time.Now(), err)
 		} else {
 			successCount++
 			s.recordZoneSyncSuccess(zone.Name, time.Now())
@@ -337,13 +341,14 @@ func (s *Syncer) rollbackDeletedZone(ctx context.Context, zoneName string) error
 }
 
 func (s *Syncer) recordDeleteFailure(zoneName string) {
-	s.recordZoneSyncFailure(zoneName, time.Now())
+	s.recordZoneSyncFailure(zoneName, time.Now(), nil)
 }
 
-func (s *Syncer) recordZoneSyncFailure(zoneName string, now time.Time) {
+func (s *Syncer) recordZoneSyncFailure(zoneName string, now time.Time, cause error) {
 	s.mu.Lock()
 	state := s.getOrCreateStateLocked(zoneName)
 	state.FailCount++
+	state.verifiedRollback = errors.Is(cause, errVerifiedRollback)
 	state.LastAttempt = now
 	s.mu.Unlock()
 }
@@ -354,6 +359,7 @@ func (s *Syncer) recordZoneSyncSuccess(zoneName string, now time.Time) {
 	state.LastSync = now
 	state.LastAttempt = now
 	state.FailCount = 0
+	state.verifiedRollback = false
 	s.mu.Unlock()
 }
 
@@ -375,6 +381,10 @@ func (s *Syncer) syncZone(ctx context.Context, zone ZoneInfo) error {
 	currentBody := ""
 	if state, exists := s.zoneStates[zone.Name]; exists {
 		currentETag = state.Version
+		// A 304 cannot repair an uncertain service reload.
+		if s.config.MaxOfflineDuration > 0 && state.FailCount > 0 && !state.verifiedRollback {
+			currentETag = ""
+		}
 	}
 	s.mu.RUnlock()
 
@@ -450,6 +460,12 @@ func (s *Syncer) syncZone(ctx context.Context, zone ZoneInfo) error {
 					rollbackErr,
 				)
 			}
+			if hadPreviousZoneFile && s.config.MaxOfflineDuration > 0 && s.onZoneApplyRollback != nil && s.verifyRestoredSOA != nil {
+				if verifyErr := s.verifyRollback(ctx, zone.Name, artifact.Serial); verifyErr != nil {
+					return fmt.Errorf("post-apply hook failed: %w; rollback verification failed: %w", err, verifyErr)
+				}
+				return fmt.Errorf("post-apply hook failed: %w; %w", err, errVerifiedRollback)
+			}
 			return fmt.Errorf("post-apply hook failed: %w", err)
 		}
 	}
@@ -460,9 +476,15 @@ func (s *Syncer) syncZone(ctx context.Context, zone ZoneInfo) error {
 		zap.Uint32("serial", artifact.Serial))
 
 	// Record the effective ETag/version returned by the controller.
+	var digest [sha256.Size]byte
+	if s.config.MaxOfflineDuration > 0 {
+		digest = sha256.Sum256([]byte(artifact.Content))
+	}
 	s.mu.Lock()
 	state := s.getOrCreateStateLocked(zone.Name)
 	state.Version = artifact.ETag
+	state.appliedDigest = digest
+	state.appliedSerial = artifact.Serial
 	state.signatureExpiry = expiry
 	s.mu.Unlock()
 
@@ -572,11 +594,11 @@ func (s *Syncer) SyncZone(ctx context.Context, zoneName string) error {
 	// Fetch zone info from controller
 	zones, err := s.client.ListZones(ctx)
 	if err != nil {
-		s.recordZoneSyncFailure(zoneName, time.Now())
+		s.recordZoneSyncFailure(zoneName, time.Now(), err)
 		return fmt.Errorf("failed to list zones: %w", err)
 	}
 	if err := validateControllerZoneList(zones); err != nil {
-		s.recordZoneSyncFailure(zoneName, time.Now())
+		s.recordZoneSyncFailure(zoneName, time.Now(), err)
 		return err
 	}
 
@@ -590,18 +612,21 @@ func (s *Syncer) SyncZone(ctx context.Context, zoneName string) error {
 	}
 
 	if targetZone == nil {
-		s.recordZoneSyncFailure(zoneName, time.Now())
+		s.recordZoneSyncFailure(zoneName, time.Now(), nil)
 		return fmt.Errorf("zone not found: %s", zoneName)
 	}
 
 	if err := s.syncZone(ctx, *targetZone); err != nil {
-		s.recordZoneSyncFailure(targetZone.Name, time.Now())
+		s.recordZoneSyncFailure(targetZone.Name, time.Now(), err)
 		return err
 	}
 
 	now := time.Now()
 	s.recordZoneSyncSuccess(targetZone.Name, now)
-	s.recordSyncSuccess(now)
+	// A single-zone refresh cannot renew the offline window for other zones.
+	if s.config.MaxOfflineDuration == 0 {
+		s.recordSyncSuccess(now)
+	}
 	return nil
 }
 
@@ -667,16 +692,24 @@ func (s *Syncer) GetLastSuccessTime() time.Time {
 
 // FailedZoneCount returns the number of zones with outstanding sync failures.
 func (s *Syncer) FailedZoneCount() int {
+	failed, _ := s.FailureCounts()
+	return failed
+}
+
+// FailureCounts returns outstanding failures and the subset with verified rollback.
+func (s *Syncer) FailureCounts() (failed, restored int) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 
-	count := 0
 	for _, state := range s.zoneStates {
 		if state.FailCount > 0 {
-			count++
+			failed++
+			if state.verifiedRollback {
+				restored++
+			}
 		}
 	}
-	return count
+	return failed, restored
 }
 
 // IsStale returns true if sync is stale (exceeds MaxStaleness).

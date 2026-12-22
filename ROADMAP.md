@@ -24,8 +24,8 @@ see the [deployment guide](docs/deployment.md).
 
 **In progress:** [bounded offline routing](docs/architecture.md#failure-scenarios)
 is available through `sync.max_offline_duration`. The agent tracks the earliest
-RRSIG expiry across all zones. Per-prefix policy, continued advertising after
-a verified rollback, and end-to-end testing with BIRD remain open.
+RRSIG expiry across all zones and can keep advertising after a verified
+post-apply rollback. Per-prefix policy and end-to-end testing with BIRD remain open.
 
 Separate three signals in agent metrics, status responses, and routing decisions:
 

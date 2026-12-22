@@ -676,13 +676,18 @@ func restoreZoneServiceReferences(ctx context.Context, zoneName string, authServ
 }
 
 func addSyncChecks(checker *health.Checker, syncer *zonesync.Syncer, offlineEnabled bool) {
+	if offlineEnabled {
+		syncer.SetVerifyRestoredSOA(checker.VerifyRestoredSOA)
+	}
 	checker.AddCheck(func(context.Context) health.CheckResult {
 		result := health.CheckResult{Type: health.CheckTypeSync, Timestamp: time.Now()}
-		switch failed := syncer.FailedZoneCount(); {
-		case failed > 0:
-			result.Error = fmt.Errorf("%d zone sync failures", failed)
+		failed, restored := syncer.FailureCounts()
+		switch {
 		case syncer.GetLastSuccessTime().IsZero():
 			result.Error = fmt.Errorf("no successful sync yet")
+		case failed > 0:
+			result.Error = fmt.Errorf("%d zone sync failures (%d verified rollbacks)", failed, restored)
+			result.Advisory = offlineEnabled && failed == restored
 		case syncer.IsStale():
 			result.Error = fmt.Errorf("sync is stale")
 			result.Advisory = offlineEnabled
@@ -775,18 +780,20 @@ func newStatusRouter(cfg *config.AgentConfig, syncer *zonesync.Syncer, checker *
 	router.GET("/status", statusAuth, func(c *gin.Context) {
 		zoneStates := syncer.GetAllZoneStates()
 		healthStatus := checker.CheckHealth(c.Request.Context())
+		failed, restored := syncer.FailureCounts()
 
 		status := gin.H{
-			"status":            "running",
-			"version":           version,
-			"zone_count":        len(zoneStates),
-			"failed_zones":      syncer.FailedZoneCount(),
-			"last_sync":         syncer.GetLastSuccessTime(),
-			"is_stale":          syncer.IsStale(),
-			"health":            healthStatus.Healthy,
-			"dns_healthy":       healthStatus.DNSHealthy,
-			"health_checks":     len(healthStatus.Checks),
-			"last_health_check": healthStatus.LastCheck,
+			"status":             "running",
+			"version":            version,
+			"zone_count":         len(zoneStates),
+			"failed_zones":       failed,
+			"verified_rollbacks": restored,
+			"last_sync":          syncer.GetLastSuccessTime(),
+			"is_stale":           syncer.IsStale(),
+			"health":             healthStatus.Healthy,
+			"dns_healthy":        healthStatus.DNSHealthy,
+			"health_checks":      len(healthStatus.Checks),
+			"last_health_check":  healthStatus.LastCheck,
 			"bird_config": gin.H{
 				"enabled":      birdConfigStatus.Enabled,
 				"status":       birdConfigStatus.Status,
@@ -874,7 +881,11 @@ func newStatusRouter(cfg *config.AgentConfig, syncer *zonesync.Syncer, checker *
 
 		sb.WriteString("\n# HELP arca_dns_agent_sync_failed_zones Number of zones with outstanding sync failures.\n")
 		sb.WriteString("# TYPE arca_dns_agent_sync_failed_zones gauge\n")
-		sb.WriteString(fmt.Sprintf("arca_dns_agent_sync_failed_zones %d\n", syncer.FailedZoneCount()))
+		failed, restored := syncer.FailureCounts()
+		fmt.Fprintf(&sb, "arca_dns_agent_sync_failed_zones %d\n", failed)
+		sb.WriteString("\n# HELP arca_dns_agent_sync_verified_rollbacks Failed zones with verified rollback.\n")
+		sb.WriteString("# TYPE arca_dns_agent_sync_verified_rollbacks gauge\n")
+		fmt.Fprintf(&sb, "arca_dns_agent_sync_verified_rollbacks %d\n", restored)
 
 		lastSuccess := syncer.GetLastSuccessTime()
 		sb.WriteString("\n# HELP arca_dns_agent_sync_last_success_timestamp_seconds Unix timestamp of the last successful sync (0 if none).\n")

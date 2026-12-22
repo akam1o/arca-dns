@@ -314,8 +314,18 @@ Both timers start at the last complete sync. After 5 minutes, the sync check
 fails and `/ready` returns 503. Staleness alone does not trigger withdrawal
 until the 1-hour limit or the earliest tracked RRSIG expiry, whichever comes
 first. Normal health check intervals and withdrawal thresholds still apply.
-Local DNS failures and outstanding zone failures remain routing failures.
+Local DNS failures remain routing failures. A failed update still blocks
+routing unless the agent verifies a successful rollback as described below.
 After a restart the agent needs a successful sync with at least one zone.
+
+If a post-apply hook fails, the agent can keep advertising after restoring
+the previous file and reloading the services. It compares the restored bytes
+with the SHA-256 digest recorded at the last successful apply and queries NSD
+directly for the previous authoritative SOA serial. Both checks must pass for
+every failed zone. Identical old and new serials cannot establish which version
+is live, so the failure still blocks routing. Verification happens at rollback
+time. Neither rollback nor a single-zone refresh extends the offline deadline.
+The sync check and `/ready` continue to report the failed update.
 
 With this option enabled, the agent parses each changed zone before applying
 it. An expired RRSIG or parse error rejects the update. All zones share one
