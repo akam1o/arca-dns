@@ -75,6 +75,20 @@ reports `dns_healthy`, `is_stale` and, when enabled, `data_valid` and
 `data_deadline`. `/ready` checks sync readiness only. Using it to remove
 nodes from traffic would defeat the offline policy.
 
+### Testing BGP route changes
+
+On a disposable Linux host with BIRD 2 (`bird2` on Debian/Ubuntu) and Go installed, run:
+
+```sh
+PATH="$PATH:/usr/sbin" go test -count=1 -v -tags=integration -run '^TestBIRDPeerRouteLifecycle$' ./internal/agent/bird
+```
+
+The test starts two BIRD processes on `127.0.0.1:1179` and `127.0.0.2:1179`
+with temporary control sockets and no kernel protocol. It injects health signals
+into the agent's BIRD control loop and checks `192.0.2.53/32` on the receiving
+peer at startup, withdrawal, recovery and shutdown. It does not use a production
+socket or run the DNS probes.
+
 ### Log Monitoring
 
 **Key log patterns**:

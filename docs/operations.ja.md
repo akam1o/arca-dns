@@ -76,6 +76,19 @@ loopback 以外の `observability.listen` は config validation でこの token 
 `/ready` は同期状態だけを判定します。通信断時も配信を続けるには、トラフィックの
 振り分けからノードを除外する判定に `/ready` を使わないでください。
 
+### BGP 経路変更の結合試験
+
+Go と BIRD 2（Debian/Ubuntu では `bird2`）を導入したテスト用 Linux 環境で実行します。
+
+```sh
+PATH="$PATH:/usr/sbin" go test -count=1 -v -tags=integration -run '^TestBIRDPeerRouteLifecycle$' ./internal/agent/bird
+```
+
+一時的な制御ソケットを使い、`127.0.0.1:1179` と `127.0.0.2:1179` で BIRD を起動します。
+カーネルへの経路反映は行いません。エージェントの BIRD 制御ループにヘルス判定結果を
+入力し、起動・撤回・復旧・停止時に受信側で `192.0.2.53/32` の有無を確認します。
+本番用ソケットへの接続や DNS の応答確認は行いません。
+
 ### ログ監視
 
 **よく見るログパターン**:
