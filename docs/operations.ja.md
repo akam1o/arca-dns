@@ -76,12 +76,51 @@ loopback 以外の `observability.listen` は config validation でこの token 
 `/ready` は同期状態だけを判定します。通信断時も配信を続けるには、トラフィックの
 振り分けからノードを除外する判定に `/ready` を使わないでください。
 
+### プレフィックス単位の経路制御
+
+手動管理の `bird.conf` で、プレフィックスごとに初期状態を無効にした専用の static
+プロトコルを用意し、BGP の export 対象を意図した経路に制限します。エージェントは
+プロトコルの種類を確認しますが、無効なプロトコルの経路までは確認できません。
+設定したプレフィックスとの対応は受信側で検証してください。
+
+```bird
+protocol static dns_a { disabled; ipv4; route 192.0.2.53/32 blackhole; }
+protocol static dns_b { disabled; ipv4; route 192.0.2.54/32 blackhole; }
+```
+
+対象ノードを配信から外し、従来の共通経路と `bird.protocols`、`protocol_name`、
+`protocol_names`、`anycast_prefixes` を削除します。設定の自動生成を無効にし、
+共通の DNS 応答確認には個別の必須ゾーンに依存しないレコードを使います。
+以下を `agent.yaml` に反映します。
+
+```yaml
+sync:
+  max_staleness: 5m
+  max_offline_duration: 1h
+bird:
+  enabled: true
+  prefix_policies:
+    - prefix: 192.0.2.53/32
+      protocol: dns_a
+      required_zones: [a.example.]
+    - prefix: 192.0.2.54/32
+      protocol: dns_b
+      required_zones: [b.example.]
+```
+
+各経路に必要なゾーンはすべて列挙します。初回同期後、未指定のゾーンは経路判定に
+影響しません。`/status` の `bgp_prefixes` と
+`arca_dns_agent_bgp_prefix_announced{prefix="192.0.2.53/32"}` はエージェントが
+最後に制御した状態を示します。`bgp_announced` は全経路が有効な場合のみ真です。
+全体ヘルスと `/ready` は引き続き同期障害を報告します。配信に戻す前に上流で実際の
+経路受信を確認してください。
+
 ### BGP 経路変更の結合試験
 
 Go と BIRD 2（Debian/Ubuntu では `bird2`）を導入したテスト用 Linux 環境で実行します。
 
 ```sh
-PATH="$PATH:/usr/sbin" go test -count=1 -v -tags=integration -run '^TestBIRDPeerRouteLifecycle$' ./internal/agent/bird
+PATH="$PATH:/usr/sbin" go test -count=1 -v -tags=integration -run '^TestBIRDPeer' ./internal/agent/bird
 ```
 
 一時的な制御ソケットを使い、`127.0.0.1:1179` と `127.0.0.2:1179` で BIRD を起動します。

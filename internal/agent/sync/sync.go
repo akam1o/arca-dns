@@ -19,6 +19,7 @@ import (
 
 // ZoneSyncState tracks the current state of a zone on the agent.
 type ZoneSyncState struct {
+	lastReconciled   time.Time // Successful check of this zone in SyncAll, excluding manual refreshes
 	ZoneName         string
 	Version          string    // ETag from controller
 	LastSync         time.Time // Last successful sync time
@@ -187,7 +188,7 @@ func (s *Syncer) SyncAll(ctx context.Context) error {
 			s.recordZoneSyncFailure(zone.Name, time.Now(), err)
 		} else {
 			successCount++
-			s.recordZoneSyncSuccess(zone.Name, time.Now())
+			s.recordZoneSyncSuccess(zone.Name, time.Now(), true)
 		}
 	}
 
@@ -353,10 +354,13 @@ func (s *Syncer) recordZoneSyncFailure(zoneName string, now time.Time, cause err
 	s.mu.Unlock()
 }
 
-func (s *Syncer) recordZoneSyncSuccess(zoneName string, now time.Time) {
+func (s *Syncer) recordZoneSyncSuccess(zoneName string, now time.Time, reconciled bool) {
 	s.mu.Lock()
 	state := s.getOrCreateStateLocked(zoneName)
 	state.LastSync = now
+	if reconciled {
+		state.lastReconciled = now
+	}
 	state.LastAttempt = now
 	state.FailCount = 0
 	state.verifiedRollback = false
@@ -622,7 +626,7 @@ func (s *Syncer) SyncZone(ctx context.Context, zoneName string) error {
 	}
 
 	now := time.Now()
-	s.recordZoneSyncSuccess(targetZone.Name, now)
+	s.recordZoneSyncSuccess(targetZone.Name, now, false)
 	// A single-zone refresh cannot renew the offline window for other zones.
 	if s.config.MaxOfflineDuration == 0 {
 		s.recordSyncSuccess(now)

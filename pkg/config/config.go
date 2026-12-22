@@ -509,6 +509,13 @@ func isValidStubZoneAddressLabel(label string) bool {
 	return true
 }
 
+// BIRDPrefixPolicy binds one externally configured static protocol to a set of zones.
+type BIRDPrefixPolicy struct {
+	Prefix        string   `mapstructure:"prefix"`
+	Protocol      string   `mapstructure:"protocol"`
+	RequiredZones []string `mapstructure:"required_zones"`
+}
+
 // BIRDConfig configures BIRD BGP integration.
 type BIRDConfig struct {
 	// Enabled enables BIRD integration
@@ -518,7 +525,8 @@ type BIRDConfig struct {
 	SocketPath string `mapstructure:"socket_path"`
 
 	// AnycastPrefixes is the list of anycast IP prefixes to announce
-	AnycastPrefixes []string `mapstructure:"anycast_prefixes"`
+	AnycastPrefixes []string           `mapstructure:"anycast_prefixes"`
+	PrefixPolicies  []BIRDPrefixPolicy `mapstructure:"prefix_policies"`
 
 	// Protocols is the list of BIRD protocols to control.
 	// When set, this is the preferred configuration surface for multi-neighbor setups.

@@ -328,11 +328,22 @@ time. Neither rollback nor a single-zone refresh extends the offline deadline.
 The sync check and `/ready` continue to report the failed update.
 
 With this option enabled, the agent parses each changed zone before applying
-it. An expired RRSIG or parse error rejects the update. All zones share one
+it. An expired RRSIG or parse error rejects the update. By default all zones share one
 routing decision, including when several signatures cover the same records.
 Unsigned zones use the time limit alone. This check evaluates expiration;
 it does not verify DNSSEC chains. Set the option to `0s` or omit it to
 restore the original policy.
+
+**Independent Anycast prefixes**:
+
+With `bird.prefix_policies`, each prefix uses its own BIRD static protocol and
+failure/recovery thresholds. BGP sessions stay enabled. The agent starts by
+disabling these static protocols and requires one complete successful sync.
+After that, each required zone has its own offline limit, measured from its
+last successful check during a periodic sync, and its own RRSIG deadline.
+Missing zones, unverified failures and expired data affect only policies that
+require that zone. A shared DNS probe failure affects all prefixes.
+See [configuration and migration](operations.md#per-prefix-routing).
 
 **NSD Crash**:
 - Health checks detect failure

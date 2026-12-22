@@ -75,12 +75,51 @@ reports `dns_healthy`, `is_stale` and, when enabled, `data_valid` and
 `data_deadline`. `/ready` checks sync readiness only. Using it to remove
 nodes from traffic would defeat the offline policy.
 
+### Per-prefix routing
+
+Use this mode with an externally managed `bird.conf`. Configure one initially
+disabled static protocol per prefix, and restrict BGP export to the intended
+static routes. Verify the mapping on the receiving peer: the agent checks the
+protocol type but cannot infer the routes in a disabled protocol.
+
+```bird
+protocol static dns_a { disabled; ipv4; route 192.0.2.53/32 blackhole; }
+protocol static dns_b { disabled; ipv4; route 192.0.2.54/32 blackhole; }
+```
+
+On a drained node, remove the old shared route source, `bird.protocols`,
+`protocol_name`, `protocol_names` and `anycast_prefixes`. Disable config generation.
+Keep a shared DNS probe that does not depend on either site's individual zones.
+Merge these settings into `agent.yaml`:
+
+```yaml
+sync:
+  max_staleness: 5m
+  max_offline_duration: 1h
+bird:
+  enabled: true
+  prefix_policies:
+    - prefix: 192.0.2.53/32
+      protocol: dns_a
+      required_zones: [a.example.]
+    - prefix: 192.0.2.54/32
+      protocol: dns_b
+      required_zones: [b.example.]
+```
+
+List all required zones for each prefix. Unlisted zones do not gate routing
+after initial sync. Check `/status` → `bgp_prefixes` or
+`arca_dns_agent_bgp_prefix_announced{prefix="192.0.2.53/32"}` for the agent's
+last commanded state. `bgp_announced` is true only when all are enabled.
+Aggregate health and `/ready` still report sync failures. Verify actual route
+receipt upstream before returning the node to service.
+
 ### Testing BGP route changes
 
 On a disposable Linux host with BIRD 2 (`bird2` on Debian/Ubuntu) and Go installed, run:
 
 ```sh
-PATH="$PATH:/usr/sbin" go test -count=1 -v -tags=integration -run '^TestBIRDPeerRouteLifecycle$' ./internal/agent/bird
+PATH="$PATH:/usr/sbin" go test -count=1 -v -tags=integration -run '^TestBIRDPeer' ./internal/agent/bird
 ```
 
 The test starts two BIRD processes on `127.0.0.1:1179` and `127.0.0.2:1179`

@@ -15,6 +15,7 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/akam1o/arca-dns/pkg/model"
 	"github.com/go-git/go-git/v5/plumbing"
 	"github.com/spf13/viper"
 )
@@ -906,6 +907,9 @@ func ValidateAgentConfig(cfg *AgentConfig) error {
 	if err := validateAgentBIRDConfig(&cfg.BIRD); err != nil {
 		return err
 	}
+	if cfg.BIRD.Enabled && len(cfg.BIRD.PrefixPolicies) > 0 && cfg.Sync.MaxOfflineDuration <= 0 {
+		return fmt.Errorf("bird.prefix_policies requires sync.max_offline_duration")
+	}
 	if err := validateAgentSyncConfig(&cfg.Sync); err != nil {
 		return err
 	}
@@ -1025,7 +1029,11 @@ func validateAgentBIRDConfig(cfg *BIRDConfig) error {
 	if err := validateAbsoluteLocalPath("bird.socket_path", cfg.SocketPath); err != nil {
 		return fmt.Errorf("%w when BIRD is enabled", err)
 	}
-	if len(cfg.Protocols) == 0 && cfg.ProtocolName == "" && len(cfg.ProtocolNames) == 0 {
+	if len(cfg.PrefixPolicies) > 0 {
+		if err := validatePrefixPolicies(cfg); err != nil {
+			return err
+		}
+	} else if len(cfg.Protocols) == 0 && cfg.ProtocolName == "" && len(cfg.ProtocolNames) == 0 {
 		return fmt.Errorf("invalid bird.protocols: empty when BIRD is enabled (or set bird.protocol_names/protocol_name)")
 	}
 	if err := validateBIRDProtocolIdentifiers(cfg); err != nil {
@@ -1045,6 +1053,40 @@ func validateAgentBIRDConfig(cfg *BIRDConfig) error {
 	}
 	if cfg.ConfigureOnStart.Enabled {
 		return validateAgentBIRDStartupConfig(cfg)
+	}
+	return nil
+}
+
+func validatePrefixPolicies(cfg *BIRDConfig) error {
+	if cfg.ConfigureOnStart.Enabled || len(cfg.Protocols)+len(cfg.ProtocolNames)+len(cfg.AnycastPrefixes) > 0 ||
+		(cfg.ProtocolName != "" && cfg.ProtocolName != "anycast_dns") {
+		return fmt.Errorf("bird.prefix_policies requires externally configured static protocols without global routing settings")
+	}
+	prefixes := make(map[netip.Prefix]bool)
+	protocols := make(map[string]bool)
+	for i, policy := range cfg.PrefixPolicies {
+		field := fmt.Sprintf("bird.prefix_policies[%d]", i)
+		prefix, err := netip.ParsePrefix(policy.Prefix)
+		if err != nil || prefix != prefix.Masked() || prefix.Addr().Is4In6() || prefixes[prefix] {
+			return fmt.Errorf("invalid or duplicate %s.prefix: %q", field, policy.Prefix)
+		}
+		prefixes[prefix] = true
+		if err := validateBIRDIdentifier(field+".protocol", policy.Protocol); err != nil {
+			return err
+		}
+		if protocols[policy.Protocol] || len(policy.RequiredZones) == 0 {
+			return fmt.Errorf("%s requires a dedicated protocol and non-empty required_zones", field)
+		}
+		protocols[policy.Protocol] = true
+		seen := make(map[string]bool)
+		for j, name := range policy.RequiredZones {
+			zone := model.NormalizeZoneName(name)
+			if model.ValidateZoneName(zone) != nil || seen[zone] {
+				return fmt.Errorf("invalid or duplicate %s.required_zones[%d]: %q", field, j, name)
+			}
+			seen[zone] = true
+			policy.RequiredZones[j] = zone
+		}
 	}
 	return nil
 }

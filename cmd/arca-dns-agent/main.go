@@ -6,6 +6,7 @@ import (
 	"crypto/subtle"
 	"errors"
 	"fmt"
+	"maps"
 	"net"
 	"net/http"
 	"net/url"
@@ -202,7 +203,10 @@ func runDaemon(cmd *cobra.Command, args []string) error {
 	var routeManager *bird.RouteManager
 	var stateMachine *bird.StateMachine
 	var healthEngine *health.Engine
-	var controlLoop *bird.ControlLoop
+	var controlLoop interface {
+		Run(context.Context, <-chan bird.HealthSignal) error
+	}
+	var routeCtrl routeStatus
 	birdConfigStatus := newBIRDConfigRuntimeStatus(cfg.BIRD)
 
 	if cfg.BIRD.Enabled {
@@ -216,11 +220,18 @@ func runDaemon(cmd *cobra.Command, args []string) error {
 			return fmt.Errorf("BIRD control enabled but failed to create BIRD client: %w", clientErr)
 		} else {
 			logger.Info("BIRD client initialized", zap.String("socket", cfg.BIRD.SocketPath))
+			defer birdClient.Close()
 		}
 	}
 
-	if cfg.BIRD.Enabled {
-
+	if cfg.BIRD.Enabled && len(cfg.BIRD.PrefixPolicies) > 0 {
+		prefixLoop, err := bird.NewPrefixLoop(context.Background(), birdClient, cfg.BIRD, syncer.EligibleZones, logger)
+		if err != nil {
+			return fmt.Errorf("initialize BIRD prefix policies: %w", err)
+		}
+		controlLoop, routeCtrl = prefixLoop, prefixLoop
+		healthEngine = health.NewEngine(checker, health.EngineConfig{FailureThreshold: 1, RecoveryThreshold: 1}, logger)
+	} else if cfg.BIRD.Enabled {
 		// Optionally generate BIRD config snippet and run "configure" once at startup.
 		if cfg.BIRD.ConfigureOnStart.Enabled {
 			applyResult := applyBIRDConfigOnStart(cfg.BIRD, birdClient, logger)
@@ -413,6 +424,9 @@ func runDaemon(cmd *cobra.Command, args []string) error {
 					return
 				}
 				if healthEngineStatusChan != nil {
+					if len(cfg.BIRD.PrefixPolicies) > 0 {
+						status = prefixDNSStatus(status)
+					}
 					if !sendHealthStatus(ctx, healthEngineStatusChan, status) {
 						return
 					}
@@ -492,7 +506,6 @@ func runDaemon(cmd *cobra.Command, args []string) error {
 	}()
 
 	// Start HTTP status server
-	var routeCtrl plugin.RouteController
 	if routeManager != nil {
 		routeCtrl = bird.NewAdapter(routeManager)
 	}
@@ -675,6 +688,21 @@ func restoreZoneServiceReferences(ctx context.Context, zoneName string, authServ
 	return errors.Join(errs...)
 }
 
+// PrefixLoop evaluates zone failures and deadlines per prefix. Keep the
+// aggregate results intact for monitoring and pass only shared failures on.
+func prefixDNSStatus(status health.HealthStatus) health.HealthStatus {
+	status.Checks = maps.Clone(status.Checks)
+	delete(status.Checks, health.CheckTypeSync)
+	delete(status.Checks, health.CheckTypeData)
+	status.Healthy = status.DNSHealthy
+	for _, result := range status.Checks {
+		if !result.Success && !result.Advisory {
+			status.Healthy = false
+		}
+	}
+	return status
+}
+
 func addSyncChecks(checker *health.Checker, syncer *zonesync.Syncer, offlineEnabled bool) {
 	if offlineEnabled {
 		syncer.SetVerifyRestoredSOA(checker.VerifyRestoredSOA)
@@ -737,7 +765,12 @@ func reexecSelf() error {
 }
 
 // startStatusServer starts an HTTP server for status and metrics.
-func startStatusServer(cfg *config.AgentConfig, syncer *zonesync.Syncer, checker *health.Checker, routeCtrl plugin.RouteController, dnstapProcessor *dnstap.Processor, birdConfigStatus birdConfigRuntimeStatus, logger *zap.Logger) (*http.Server, error) {
+type routeStatus interface {
+	IsAnnounced() bool
+	LastChangeTime() time.Time
+}
+
+func startStatusServer(cfg *config.AgentConfig, syncer *zonesync.Syncer, checker *health.Checker, routeCtrl routeStatus, dnstapProcessor *dnstap.Processor, birdConfigStatus birdConfigRuntimeStatus, logger *zap.Logger) (*http.Server, error) {
 	server := newStatusServer(cfg, syncer, checker, routeCtrl, dnstapProcessor, birdConfigStatus, logger)
 
 	listener, err := net.Listen("tcp", server.Addr)
@@ -755,7 +788,7 @@ func startStatusServer(cfg *config.AgentConfig, syncer *zonesync.Syncer, checker
 	return server, nil
 }
 
-func newStatusServer(cfg *config.AgentConfig, syncer *zonesync.Syncer, checker *health.Checker, routeCtrl plugin.RouteController, dnstapProcessor *dnstap.Processor, birdConfigStatus birdConfigRuntimeStatus, logger *zap.Logger) *http.Server {
+func newStatusServer(cfg *config.AgentConfig, syncer *zonesync.Syncer, checker *health.Checker, routeCtrl routeStatus, dnstapProcessor *dnstap.Processor, birdConfigStatus birdConfigRuntimeStatus, logger *zap.Logger) *http.Server {
 	router := newStatusRouter(cfg, syncer, checker, routeCtrl, dnstapProcessor, birdConfigStatus, logger)
 
 	return &http.Server{
@@ -768,7 +801,7 @@ func newStatusServer(cfg *config.AgentConfig, syncer *zonesync.Syncer, checker *
 	}
 }
 
-func newStatusRouter(cfg *config.AgentConfig, syncer *zonesync.Syncer, checker *health.Checker, routeCtrl plugin.RouteController, dnstapProcessor *dnstap.Processor, birdConfigStatus birdConfigRuntimeStatus, logger *zap.Logger) *gin.Engine {
+func newStatusRouter(cfg *config.AgentConfig, syncer *zonesync.Syncer, checker *health.Checker, routeCtrl routeStatus, dnstapProcessor *dnstap.Processor, birdConfigStatus birdConfigRuntimeStatus, logger *zap.Logger) *gin.Engine {
 	gin.SetMode(gin.ReleaseMode)
 	router := gin.New()
 	router.Use(gin.Recovery())
@@ -816,6 +849,9 @@ func newStatusRouter(cfg *config.AgentConfig, syncer *zonesync.Syncer, checker *
 		if data, ok := healthStatus.Checks[health.CheckTypeData]; ok {
 			status["data_valid"] = data.Success
 			status["data_deadline"] = syncer.DataDeadline()
+		}
+		if prefixes, ok := routeCtrl.(*bird.PrefixLoop); ok {
+			status["bgp_prefixes"] = prefixes.Announcements()
 		}
 		c.JSON(http.StatusOK, status)
 	})
@@ -937,6 +973,14 @@ func newStatusRouter(cfg *config.AgentConfig, syncer *zonesync.Syncer, checker *
 			sb.WriteString("\n# HELP arca_dns_agent_bgp_routes_announced Whether routes are currently announced (1=announced, 0=withdrawn, -1=unknown).\n")
 			sb.WriteString("# TYPE arca_dns_agent_bgp_routes_announced gauge\n")
 			sb.WriteString(fmt.Sprintf("arca_dns_agent_bgp_routes_announced %d\n", boolToInt(routeCtrl.IsAnnounced())))
+			if prefixes, ok := routeCtrl.(*bird.PrefixLoop); ok {
+				sb.WriteString("# HELP arca_dns_agent_bgp_prefix_announced Static protocol enabled by prefix.\n")
+				sb.WriteString("# TYPE arca_dns_agent_bgp_prefix_announced gauge\n")
+				announced := prefixes.Announcements()
+				for _, policy := range cfg.BIRD.PrefixPolicies {
+					fmt.Fprintf(&sb, "arca_dns_agent_bgp_prefix_announced{prefix=%q} %d\n", policy.Prefix, boolToInt(announced[policy.Prefix]))
+				}
+			}
 
 			if ts := routeCtrl.LastChangeTime(); !ts.IsZero() {
 				sb.WriteString("\n# HELP arca_dns_agent_bgp_last_change_timestamp_seconds Unix timestamp of the last successful route state change.\n")
@@ -1035,7 +1079,7 @@ func statusAuthTokenMatches(authHeader string, expected string) bool {
 	return subtle.ConstantTimeCompare(providedHash[:], expectedHash[:]) == 1
 }
 
-func bgpControlStatus(cfg *config.AgentConfig, routeCtrl plugin.RouteController, birdConfigStatus birdConfigRuntimeStatus) string {
+func bgpControlStatus(cfg *config.AgentConfig, routeCtrl routeStatus, birdConfigStatus birdConfigRuntimeStatus) string {
 	if routeCtrl != nil {
 		return bgpControlStatusActive
 	}
