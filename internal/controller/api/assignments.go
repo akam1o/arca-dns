@@ -24,6 +24,7 @@ type assignments struct {
 	sites   map[string]bool
 	current map[string]*snapshot
 	handler *Handler
+	rollout rolloutControl
 }
 
 // Immutable for readers. Replaced only after a durable write by this controller.
@@ -40,7 +41,7 @@ func buildSnapshot(s model.SiteAssignment) *snapshot {
 	return v
 }
 
-func registerAssignments(protected, artifacts *gin.RouterGroup, cfg *config.APIConfig, h *Handler) {
+func registerAssignments(protected, artifacts *gin.RouterGroup, cfg *config.APIConfig, h *Handler) *assignments {
 	a := &assignments{dir: cfg.AssignmentDir, nodes: map[string]config.NodeConfig{}, sites: map[string]bool{}, current: map[string]*snapshot{}, handler: h}
 	for _, n := range cfg.Nodes {
 		a.nodes[n.Principal] = n
@@ -51,6 +52,7 @@ func registerAssignments(protected, artifacts *gin.RouterGroup, cfg *config.APIC
 	admin.PUT("/:site/assignment", a.put)
 	protected.GET("/nodes/:id/assignment", a.forNode)
 	artifacts.Use(a.guard)
+	return a
 }
 
 func (a *assignments) load(site string) (*snapshot, error) {
@@ -101,7 +103,10 @@ func (a *assignments) guard(c *gin.Context) {
 	}
 	if !s.allowed[model.NormalizeZoneName(c.Param("name"))] {
 		assignmentDenied(c)
+		return
 	}
+	c.Header("Cache-Control", "private, no-store")
+	a.selectCandidate(c, n.Site)
 }
 
 func (a *assignments) forNode(c *gin.Context) {
@@ -160,6 +165,16 @@ func (a *assignments) put(c *gin.Context) {
 	dec.DisallowUnknownFields()
 	if dec.Decode(&selection) != nil || dec.Decode(new(any)) != io.EOF || selection.Validate() != nil {
 		c.JSON(400, model.NewAPIError(model.ErrorCodeInvalidInput, "Provide disjoint zones and remove arrays of canonical FQDNs"))
+		return
+	}
+	a.rollout.mu.RLock()
+	defer a.rollout.mu.RUnlock()
+	if a.rollout.invalid {
+		assignmentError(c)
+		return
+	}
+	if r := a.rollout.active; r != nil && r.Site == site {
+		rolloutConflict(c, "Finish the canary before changing its assignment")
 		return
 	}
 	a.mu.Lock()

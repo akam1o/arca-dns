@@ -1020,7 +1020,7 @@ func (h *Handler) GetSignedZone(c *gin.Context) {
 		return
 	}
 
-	signedZone, err := h.signedZoneFile(c.Request.Context(), name, zone)
+	signedZone, err := h.signedZoneFile(c, name, zone)
 	if err != nil {
 		h.writeSignedZoneError(c, name, "Failed to retrieve signed zone", err)
 		return
@@ -1062,7 +1062,7 @@ func (h *Handler) HeadSignedZone(c *gin.Context) {
 		return
 	}
 
-	signedZone, err := h.signedZoneFile(c.Request.Context(), name, zone)
+	signedZone, err := h.signedZoneFile(c, name, zone)
 	if err != nil {
 		h.logger.Error("Failed to get signed zone", zap.String("zone", name), zap.Error(err))
 		c.Status(signedZoneErrorStatus(err))
@@ -1112,7 +1112,7 @@ func (h *Handler) GetSignedZoneMetadata(c *gin.Context) {
 		return
 	}
 
-	signedZone, err := h.signedZoneFile(c.Request.Context(), name, zone)
+	signedZone, err := h.signedZoneFile(c, name, zone)
 	if err != nil {
 		h.writeSignedZoneError(c, name, "Failed to retrieve signed zone metadata", err)
 		return
@@ -1152,9 +1152,15 @@ func signedZoneContentDisposition(zoneName string) string {
 	return mime.FormatMediaType("attachment", map[string]string{"filename": filename})
 }
 
-func (h *Handler) signedZoneFile(ctx context.Context, name string, zone *model.Zone) (*signedZoneResult, error) {
+func (h *Handler) signedZoneFile(c *gin.Context, name string, zone *model.Zone) (*signedZoneResult, error) {
+	if v, ok := c.Get(candidateKey); ok {
+		r := v.(*rollout)
+		if r.Base == zone.Version && r.Name == zone.Name {
+			return &signedZoneResult{zoneName: r.Name, version: r.Version, serial: r.Serial, zoneFile: r.Artifact, dnssecConfig: zone.DNSSEC}, nil
+		}
+	}
 	if h.signingService != nil {
-		artifact, err := h.signingService.GetPublishedSignedZone(ctx, name)
+		artifact, err := h.signingService.GetPublishedSignedZone(c.Request.Context(), name)
 		if err != nil {
 			return nil, err
 		}

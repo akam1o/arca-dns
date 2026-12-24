@@ -803,6 +803,77 @@ paths:
         '500':
           $ref: '#/components/responses/InternalError'
 
+  /zones/{zoneName}/rollout:
+    parameters:
+      - {name: zoneName, in: path, required: true, schema: {type: string}}
+    post:
+      tags: [zones]
+      operationId: startZoneRollout
+      summary: Stage signed record changes at one assigned site (admin only)
+      parameters:
+        - {name: If-Match, in: header, required: true, description: Published zone ETag, schema: {type: string}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [site, changes]
+              properties:
+                site: {type: string}
+                changes: {$ref: '#/components/schemas/BulkRecordRequest'}
+      responses:
+        '200': {$ref: '#/components/responses/StagedZone'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {description: Unknown zone or record}
+        '409': {description: Active rollout, incompatible site or conflicting change}
+        '428': {description: Missing If-Match}
+        '503': {description: Signing or staging unavailable}
+    get:
+      tags: [zones]
+      operationId: getZoneRollout
+      summary: Inspect the candidate and promotion readiness (admin only)
+      responses:
+        '200': {$ref: '#/components/responses/StagedZone'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {description: No active rollout for this zone}
+        '503': {description: Staging unavailable}
+  /zones/{zoneName}/rollout/promote:
+    post:
+      tags: [zones]
+      operationId: promoteZoneRollout
+      summary: Publish candidate records after healthy reports from every canary node (admin only)
+      parameters:
+        - {name: zoneName, in: path, required: true, schema: {type: string}}
+        - {name: If-Match, in: header, required: true, description: Quoted candidate ETag, schema: {type: string}}
+      responses:
+        '200': {$ref: '#/components/responses/PublishedRollout'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {description: No active rollout for this zone}
+        '409': {description: Canary unhealthy or published version changed}
+        '412': {description: Candidate ETag missing or mismatched}
+        '503': {description: Staging unavailable}
+  /zones/{zoneName}/rollout/rollback:
+    post:
+      tags: [zones]
+      operationId: rollbackZoneRollout
+      summary: Re-sign the published records with a higher serial and end staging (admin only)
+      parameters:
+        - {name: zoneName, in: path, required: true, schema: {type: string}}
+        - {name: If-Match, in: header, required: true, description: Quoted candidate ETag, schema: {type: string}}
+      responses:
+        '200': {$ref: '#/components/responses/PublishedRollout'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {description: No active rollout for this zone}
+        '409': {description: Published version changed}
+        '412': {description: Candidate ETag missing or mismatched}
+        '503': {description: Staging unavailable}
   /zones/{zoneName}/records/batch:
     parameters:
       - name: zoneName
@@ -1744,6 +1815,31 @@ components:
           additionalProperties: true
 
   responses:
+    StagedZone:
+      description: Active candidate with current readiness
+      headers:
+        ETag: {description: Candidate version for promote or rollback, schema: {type: string}}
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [zone, site, base_version, version, serial, started, expires, ready]
+            properties:
+              zone: {type: string}
+              site: {type: string}
+              base_version: {type: string}
+              version: {type: string}
+              serial: {type: integer, format: int64}
+              started: {type: string, format: date-time}
+              expires: {type: string, format: date-time}
+              ready: {type: boolean}
+    PublishedRollout:
+      description: Newly signed zone with a serial above the candidate
+      headers:
+        ETag: {description: Published version, schema: {type: string}}
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Zone'}
     BadRequest:
       description: Invalid request
       content:

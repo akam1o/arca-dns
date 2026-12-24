@@ -89,7 +89,9 @@ corrupt state and confirm that the node stays out of rotation.
   verified selective distribution and explicit removal after reconnect.
 - [Per-node maintenance](docs/api.md#node-maintenance-opt-in) is implemented.
   Two VM sites verified continued service and recovery during withdrawal.
-- Support canary updates at one site, a pause before wider rollout and rollback.
+- [Record rollouts](docs/api.md#record-rollouts) support one canary site,
+  manual promotion and rollback. Two VMs verified that DNS failures and
+  stale observations block promotion.
 - Provide an idempotent Ansible role for packages, configuration, service
   management, and rolling upgrades. Keep secrets out of example inventories.
 

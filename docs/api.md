@@ -70,7 +70,8 @@ key; keep `controller.allow_plaintext_api_key` false. Restart one agent at a tim
 Old global checkpoints cannot bootstrap site mode. Verify a recent `/nodes`
 report with matching `report.assignment_revision`, expected SOAs and routes.
 The revision identifies the last completed zone reconciliation, not a pinned
-version of zone contents. All assigned sites fetch the latest signed data.
+version of zone contents. Assigned sites fetch the published data unless
+selected for a [record rollout](#record-rollouts).
 
 For updates replace `If-None-Match: *` with `If-Match: "REVISION"` using the
 current quoted ETag (412 on mismatch). Both arrays are required; use unique
@@ -83,6 +84,56 @@ recheck the revision before removal. Updates across sites are independent.
 Disconnected nodes may continue serving their last verified data within the
 offline window. Keep identical coverage on sites advertising a shared Anycast
 address; test partial assignments on isolated paths.
+
+### Record rollouts
+
+With site assignments and controller signing enabled, an admin can stage one
+record batch at a time per controller. Use a single writer, synchronized clocks
+and a canary site with at most 128 assigned zones. Enable a positive
+`sync.max_offline_duration` so each agent reports data validity and its deadline.
+Use `BASE` and the private header file above. Read the current zone ETag first.
+
+```sh
+zone="$BASE/zones/example.org."
+curl -fsSi -H @/root/admin.hdr "$zone"
+# Set PUBLISHED to the returned version without quotes.
+curl -fsSi -H @/root/admin.hdr -H "If-Match: \"$PUBLISHED\"" \
+  -H 'Content-Type: application/json' \
+  -d '{"site":"east","changes":{"create":[{"name":"stage","type":"A","ttl":60,"value":"192.0.2.81"}]}}' \
+  "$zone/rollout"
+curl -fsSi -H @/root/admin.hdr "$zone/rollout"
+```
+
+`changes` uses the record batch format (1–1000 operations). Only agents at
+the chosen site receive the signed candidate. Other sites and admin reads
+retain the published zone. Ordinary writes to that zone and changes to the
+canary assignment are blocked. Keep the test site isolated or withdraw its
+routes first if different answers on the same Anycast address are unsafe.
+Check DNS directly at both sites. `ready` checks agent reports, not record
+semantics, external forwarding or resolver caches.
+
+Each canary node must report the candidate serial and matching assignment
+twice within 30 seconds, with healthy DNS, successful sync and valid data.
+The second health check must follow receipt of the first report. Controller
+restart resets observations. Promotion is manual and rechecks readiness (409
+if blocked). Set `CANDIDATE` to the rollout version without quotes and choose
+one action:
+
+```sh
+action=promote  # or rollback, even when the canary is unreachable
+curl -fsSi -X POST -H @/root/admin.hdr -H "If-Match: \"$CANDIDATE\"" \
+  "$zone/rollout/$action"
+```
+
+Both actions sign a new published version above the candidate serial.
+Rollback restores the original records during staging. After promotion use a
+new change to reverse the update. Verify the resulting serial and DNS at each
+site; disconnected sites converge after reconnect. A stale candidate ETag
+returns 412. Protect and back up `api.assignment_dir/.rollout` (32 MiB limit)
+with the backend. Avoid key rotation and out-of-band writes during staging.
+Candidates are not automatically re-signed; finish before `expires` or roll
+back. After a publication error inspect the published version and rollout
+before retrying. An already advanced serial can return 409 on cleanup.
 
 ### Node maintenance (opt-in)
 

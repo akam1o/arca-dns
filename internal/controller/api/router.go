@@ -87,8 +87,9 @@ func SetupAPIRouter(handler *Handler, cfg *config.APIConfig, logger *zap.Logger)
 	}
 
 	authEnabled := cfg != nil && cfg.Auth.Enabled
+	var inv *inventory
 	if authEnabled && len(cfg.Nodes) > 0 {
-		inv := &inventory{now: time.Now, dir: cfg.MaintenanceDir}
+		inv = &inventory{now: time.Now, dir: cfg.MaintenanceDir}
 		for _, node := range cfg.Nodes {
 			inv.nodes = append(inv.nodes, nodeView{NodeConfig: node})
 		}
@@ -104,8 +105,9 @@ func SetupAPIRouter(handler *Handler, cfg *config.APIConfig, logger *zap.Logger)
 	rawZoneManagement.Use(permissionGuard(authEnabled, middleware.AuthPermissionManageZones), rawZoneRequestValidator.Middleware())
 	syncArtifacts := protected.Group("")
 	syncArtifacts.Use(permissionGuard(authEnabled, middleware.AuthPermissionReadSyncArtifacts), requestValidator.Middleware())
-	if authEnabled && cfg.AssignmentDir != "" {
-		registerAssignments(protected, syncArtifacts, cfg, handler)
+	if inv != nil && cfg.AssignmentDir != "" {
+		a := registerAssignments(protected, syncArtifacts, cfg, handler)
+		a.registerRollout(protected, zoneManagement, inv, requestValidator.Middleware())
 	}
 	{
 		// Zone management

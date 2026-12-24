@@ -15,6 +15,8 @@ import (
 )
 
 type nodeView struct {
+	previous   *model.NodeReport
+	previousAt *time.Time
 	config.NodeConfig
 	Policy    string            `json:"requested_policy,omitempty"`
 	Confirmed bool              `json:"maintenance_confirmed"`
@@ -143,6 +145,8 @@ func (inv *inventory) update(c *gin.Context) {
 	}
 	inv.mu.Lock()
 	now := inv.now().UTC()
+	inv.nodes[index].previous = inv.nodes[index].Report
+	inv.nodes[index].previousAt = inv.nodes[index].Received
 	inv.nodes[index].Received = &now
 	inv.nodes[index].Report = &r
 	inv.mu.Unlock()
