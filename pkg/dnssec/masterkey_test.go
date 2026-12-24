@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -455,6 +456,42 @@ func TestLoadMasterKey_AutoGenerate(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, MasterKeySourceFile, src2)
 	assert.Equal(t, key1, key2)
+}
+
+func TestLoadMasterKey_AutoGenerateConcurrent(t *testing.T) {
+	opts := MasterKeyOptions{
+		KeyDirectory:      t.TempDir(),
+		AllowAutoGenerate: true,
+	}
+	type result struct {
+		key []byte
+		src MasterKeySource
+		err error
+	}
+	results := make(chan result, 2)
+	var wg sync.WaitGroup
+	for range 2 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			key, src, err := LoadMasterKey(opts)
+			results <- result{key: key, src: src, err: err}
+		}()
+	}
+	wg.Wait()
+	close(results)
+	var keys [][]byte
+	generated := 0
+	for r := range results {
+		require.NoError(t, r.err)
+		keys = append(keys, r.key)
+		if r.src == MasterKeySourceGenerated {
+			generated++
+		}
+	}
+	require.Len(t, keys, 2)
+	require.Equal(t, keys[0], keys[1])
+	require.Equal(t, 1, generated)
 }
 
 func TestLoadMasterKey_NotFound(t *testing.T) {

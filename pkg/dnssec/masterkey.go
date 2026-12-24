@@ -1,6 +1,7 @@
 package dnssec
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/hex"
@@ -10,6 +11,8 @@ import (
 	"path/filepath"
 	"strings"
 	"syscall"
+
+	"github.com/akam1o/arca-dns/internal/filelock"
 )
 
 const (
@@ -119,8 +122,29 @@ func LoadMasterKey(opts MasterKeyOptions) (key []byte, src MasterKeySource, err 
 		return nil, "", fmt.Errorf("stat legacy master key file: %w", err)
 	}
 
-	// Priority 4: Auto-generate (dev only)
+	// Priority 4: Auto-generate (dev only). Serialize generation so two
+	// controllers starting against a shared key directory agree on one key.
 	if opts.AllowAutoGenerate {
+		if err := os.MkdirAll(keyDir, 0700); err != nil {
+			return nil, "", fmt.Errorf("create master key directory: %w", err)
+		}
+		if err := validateExistingKeyDirectory(keyDir); err != nil {
+			return nil, "", fmt.Errorf("stat master key directory: %w", err)
+		}
+		lock, err := filelock.Acquire(context.Background(), filepath.Join(keyDir, "."+fileName+".lock"))
+		if err != nil {
+			return nil, "", fmt.Errorf("lock master key directory: %w", err)
+		}
+		defer func() { _ = lock.Unlock() }()
+		if data, err := readRestrictedKeyFile(keyPath); err == nil {
+			key, err := ParseMasterKey(string(data))
+			if err != nil {
+				return nil, "", fmt.Errorf("parse master key from file: %w", err)
+			}
+			return key, MasterKeySourceFile, nil
+		} else if !os.IsNotExist(err) {
+			return nil, "", fmt.Errorf("read master key file: %w", err)
+		}
 		key, err := GenerateMasterKey()
 		if err != nil {
 			return nil, "", fmt.Errorf("generate master key: %w", err)

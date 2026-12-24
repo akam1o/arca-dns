@@ -495,8 +495,11 @@ controllers) and repeated the API/rollout flow through the load balancer.
 Concurrent updates through the load balancer still produced one 200 and one
 409; a rollout staged and made ready through the load balancer was promoted
 while ctrl2 was stopped, and after ctrl2 restarted it agreed on the published
-zone and had no active rollout. Finally, we switched both controllers to the
-etcd backend (`etcd` v3.6.7, prefix `/arca-dns-ha`) and repeated the shared
-create/update, assignment CAS, maintenance/node-report and split-report
-canary promotion checks successfully; the lab was then restored to the
-PostgreSQL configuration.
+zone and had no active rollout. We also switched both controllers to the
+etcd backend (`etcd` v3.6.7, prefix `/arca-dns-ha`) and to MariaDB (MySQL
+backend) and repeated the shared create/update, assignment CAS,
+maintenance/node-report and split-report canary promotion checks
+successfully on both; the lab was then restored to the PostgreSQL
+configuration. DNSSEC master key auto-generation now takes a shared key
+directory lock, with a concurrent unit test verifying both callers obtain the
+same generated key.
