@@ -7,42 +7,36 @@
 コントローラへの HTTPS 接続を使います。通信断の間も、各拠点はローカル DNS の
 応答と検証済みデータの有効性に基づいて経路広告の継続を判断します。
 
-## [v0.10.0](https://github.com/akam1o/arca-dns/releases/tag/v0.10.0) で提供済みの機能
+## [v0.11.0](https://github.com/akam1o/arca-dns/releases/tag/v0.11.0) で提供済みの機能
 
-- **経路制御の信頼性：** systemd と K3s 上で FRR の `bgpd`・`bfdd`・`zebra` を
-  個別に再起動できます。Kubernetes Agent は `/run/frr` ディレクトリをマウントし、
-  VTY ソケット再作成後も Pod の交換なしで再接続・経路復元します。BIRD Agent も
-  BIRD 再起動後に管理対象の static protocol を復元します。
-  [更新時の注意点](README.ja.md#0100-への更新時の注意点)を参照してください。
-- **デュアルスタック Anycast：** ECMP ルーター経由で IPv4・IPv6 の VIP に UDP・TCP で
-  応答します。プレフィックス別制御で片系のみ撤回でき、BFD の有無による損失と収束を
-  測定しました。
-- **監視：** オフライン期限、ゾーン別 SOA シリアル、FRR デーモン・BGP・BFD の
-  メトリクスを追加しました。`deployments/monitoring/` に Prometheus ルール、
-  Grafana ダッシュボード、スクレイプ例、全 15 ルールの promtool テストを公開しています。
-- **通信断の検証：** controller 遮断中の stale アラート、オフライン期限内の広告継続、
-  片側 DNS 停止時の経路撤回、オフライン期限切れ、再接続後の収束を確認しました。
+- **コントローラの高可用化：** 複数の controller が PostgreSQL・MySQL・etcd の
+  共有データベースと共有の成果物・鍵ストレージを利用します。POSIX ファイルロックで
+  署名、成果物公開、鍵生成、割り当て、ノード報告、先行配布の本展開、メンテナンス
+  書き込みを直列化します。ノード報告は `api.assignment_dir/.nodes` に保存され、
+  `.rollout` 状態も controller 間で共有されます。
+  [更新時の注意点](README.ja.md#0110-への更新時の注意点)を参照してください。
+- **スケジューラのリーダー選出：** 共有鍵ディレクトリの
+  `.scheduler-leader.lock` を保持する controller だけが定期再署名を実行し、待機側は
+  リーダーの終了・クラッシュ後に引き継ぎます。
+- **フェイルオーバー検証：** 2 台の controller 間でゾーン更新、署名、先行配布の
+  本展開を切り替え、各更新が一意に確定し、SOA シリアルが逆行せず、両台の割り当て・
+  展開状態が一致することを確認しました。
 
 ### 検証範囲
 
 | 環境 | 確認済み | 残る検証 |
 | --- | --- | --- |
+| 2 controller + PostgreSQL 17 + NFSv4 | 割り当て・ノード報告・メンテナンス・先行配布の共有、スケジューラ引き継ぎ、8002 レコードの署名中 SIGKILL、SOA シリアルと署名成果物の一致 | |
+| 2 controller + etcd v3.6.7 / MariaDB（MySQL） | 共有ゾーン更新 CAS、割り当て CAS、ノード・メンテナンス状態、分割報告からの canary promote | |
+| HAProxy 経由の controller | 並行更新、片系停止中の先行配布本展開、復帰後の収束 | |
 | Debian 13・AlmaLinux 10.3 の VM | オフライン再起動、パッケージ更新、BIRD 互換性、Ansible 再実行時の変更なし | 物理ホストへの導入・復旧（v1.0.0 へ先送り） |
 | systemd 上の FRR 10.3・10.6.1 | IPv4/IPv6 BGP と BFD、Debian での `bgpd`・`bfdd`・`zebra` 個別再起動からの復旧 | AlmaLinux での各デーモン個別再起動試験 |
 | [K3s 2 ノード](deployments/lab/README.md#v0100-routing-reliability-and-observability-lab) | FRR デーモン再起動とソケット再作成からの Pod 交換なし復旧、BIRD サイトでの BFD 損失・収束 | |
-| デュアルスタック Anycast | ECMP 経由の IPv4/IPv6 VIP UDP・TCP 問い合わせ、片系撤回、BFD の有無による損失と収束 | |
-| 監視 | DNS・BGP/BFD・stale アラートの実環境確認、全 15 ルールの promtool 発報・解除テスト | |
-| IPv6 | UDP・TCP での Anycast DNS 実通信 | |
+| デュアルスタック Anycast / 監視 / IPv6 | デュアルスタック UDP・TCP Anycast、片系撤回、BFD 損失・収束、実環境アラートと promtool テスト、IPv6 DNS 実通信 | |
 
 ## 今後の計画案
 
 バージョンは優先順位の目安です。リリース時期と対象範囲は未確定です。
-
-### v0.11.0 — コントローラの高可用化
-
-2 台のコントローラでデータベースと成果物ストレージを共有します。ゾーン更新、署名、
-先行配布から本展開への移行中に切り替えを試験します。各更新の結果が一意に確定し、
-SOA シリアルが逆行せず、両台の割り当てと展開状態が一致することを完了条件とします。
 
 ### v0.12.0 — DNSSEC 運用と性能検証
 

@@ -8,6 +8,30 @@
 
 arca-dns は、BGP Anycast + ECMP とコントロール/データプレーン分離アーキテクチャを採用した、高可用・スケーラブルな権威 DNS システムです。
 
+## 0.11.0 への更新時の注意点
+
+単一 controller の構成は変更不要です。2 台以上の controller を共有ストレージで
+運用する場合:
+
+- 共有データベース backend（`postgres`・`mysql`・`etcd`）を使います。SQLite
+  ファイルは複数書き込みの共有データベースにはできません。
+- `storage.artifact_directory` と `dnssec.key_directory` を各 controller の同じ
+  パスに共有マウントします。DNSSEC マスターキーは起動前に配置するか、同じ
+  `ARCA_DNS_DNSSEC_MASTER_KEY_B64` を渡します。ゾーン単位のファイルロックで
+  署名、成果物公開、鍵生成を直列化します。
+- `api.assignment_dir` / `api.maintenance_dir` を有効にしている場合はこれらの
+  ディレクトリも共有します。割り当て、`.rollout`、`.nodes` のノード報告、
+  メンテナンス指示はファイルロック付きで読み書きされます。NFS では
+  `lookupcache=none,actimeo=0` 相当の設定を使い、更新が各 controller から直ちに
+  見えるようにします。
+- API キー、成果物署名鍵、DNSSEC 設定を一致させ、時計を同期し、controller の前段に
+  ロードバランサーまたはリバースプロキシを置きます。
+  `<dnssec.key_directory>/.scheduler-leader.lock` を保持する controller だけが
+  定期再署名スケジューラを実行し、待機側はフェイルオーバー後に引き継ぎます。
+- 共有ディレクトリは controller サービスから書き込み可能にします（`/var/lib/arca-dns`
+  配下か systemd の `ReadWritePaths` 追加）。整合性の詳細は
+  [HA ガイド](docs/api.ja.md#controller-の高可用化)を参照してください。
+
 ## 0.10.0 への更新時の注意点
 
 経路制御の設定は変わりません。controller と agent を通常の手順で更新してください。

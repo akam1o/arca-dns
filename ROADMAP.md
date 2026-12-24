@@ -8,47 +8,37 @@ Each site initiates outbound HTTPS connections for synchronization. Local DNS
 checks and verified data determine whether the site can continue advertising
 routes during a controller outage.
 
-## Shipped in [v0.10.0](https://github.com/akam1o/arca-dns/releases/tag/v0.10.0)
+## Shipped in [v0.11.0](https://github.com/akam1o/arca-dns/releases/tag/v0.11.0)
 
-- **Routing reliability:** FRR daemons (`bgpd`, `bfdd`, `zebra`) can be
-  restarted independently on systemd and K3s. The Kubernetes agent mounts
-  `/run/frr` as a directory, reconnects after VTY socket replacement without
-  Pod replacement and restores its managed routes. BIRD agents also restore
-  managed static protocols after a BIRD restart. See the
-  [upgrade notes](README.md#upgrading-to-0100).
-- **Dual-stack Anycast:** IPv4 and IPv6 VIPs work over UDP and TCP through an
-  ECMP router. Per-prefix policies withdraw each address family separately;
-  loss and convergence were measured with and without BFD.
-- **Observability:** the agent reports offline deadline, per-zone SOA serial
-  and FRR daemon/BGP/BFD metrics. `deployments/monitoring/` publishes
-  Prometheus rules, a Grafana dashboard, a scrape example and promtool alert
-  tests for stale sync, SOA divergence, deadlines, DNS failures and routing
-  loss.
-- **Outage validation:** combined controller-outage tests verified stale-sync
-  alerts, continued advertising within the offline window, single-site DNS
-  withdrawal, offline deadline expiry and convergence after reconnect.
+- **Controller high availability:** multiple controllers share a PostgreSQL,
+  MySQL or etcd backend and shared artifact/key storage. POSIX file locks
+  serialize signing, artifact publication, key generation, assignments, node
+  reports, rollout promotion and maintenance writes. Node reports persist under
+  `api.assignment_dir/.nodes` and `.rollout` state is shared across
+  controllers. See the [upgrade notes](README.md#upgrading-to-0110).
+- **Scheduler leadership:** only the controller holding
+  `.scheduler-leader.lock` in the shared key directory runs scheduled
+  re-signing; a standby takes over after the leader exits or crashes.
+- **Failover validation:** zone updates, signing and canary promotion were
+  failed over between two controllers with one authoritative result per
+  update, non-regressing SOA serials and matching assignment/rollout state on
+  both controllers.
 
 ### Validation coverage
 
 | Environment | Verified | Still open |
 | --- | --- | --- |
+| Two controllers + PostgreSQL 17 + NFSv4 | Shared assignments, node reports, maintenance, rollout promotion, scheduler failover and SIGKILL during 8002-record zone signing; SOA serials and signed artifacts matched | |
+| Two controllers + etcd v3.6.7 / MariaDB (MySQL) | Shared zone update CAS, assignment CAS, node/maintenance state and split-report canary promotion | |
+| Load-balanced controllers (HAProxy) | Concurrent updates, rollout promotion while one backend stopped, peer convergence after restart | |
 | Debian 13 and AlmaLinux 10.3 VMs | Offline restart, package upgrades, BIRD compatibility and repeatable Ansible runs | Physical host installation and recovery (deferred to v1.0.0) |
 | FRR 10.3 and 10.6.1 on systemd | IPv4/IPv6 BGP and BFD; independent `bgpd`, `bfdd` and `zebra` restart recovery on Debian | Independent daemon restart test on AlmaLinux |
 | [Two-node K3s lab](deployments/lab/README.md#v0100-routing-reliability-and-observability-lab) | Live FRR daemon restart and socket replacement recovery without Pod replacement; BFD loss and convergence with BIRD sites | |
-| Dual-stack Anycast | IPv4 and IPv6 VIP queries over UDP/TCP through ECMP, per-family withdrawal, BFD loss/convergence | |
-| Monitoring | Live DNS, BGP/BFD and stale-sync alerts; promtool firing/clearing tests for all 15 rules | |
-| IPv6 | End-to-end Anycast DNS over UDP and TCP | |
+| Dual-stack Anycast / Monitoring / IPv6 | Dual-stack UDP/TCP Anycast, per-family withdrawal, BFD loss/convergence; live alerts and promtool tests; end-to-end IPv6 DNS | |
 
 ## Proposed milestones
 
 Versions indicate priorities. Dates and scope remain open.
-
-### v0.11.0 — Controller high availability
-
-Run two controllers against shared database and artifact storage. Fail over
-during a zone update, signing and canary promotion. Verify that each update
-has one authoritative result, SOA serials never regress and both controllers
-agree on assignments and rollout state.
 
 ### v0.12.0 — DNSSEC operations and capacity planning
 

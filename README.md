@@ -8,6 +8,32 @@ English | [日本語](README.ja.md)
 
 arca-dns is a high-availability, scalable authoritative DNS system with BGP Anycast + ECMP and a split control/data plane architecture.
 
+## Upgrading to 0.11.0
+
+Single-controller configurations need no changes. To run two or more
+controllers against shared storage:
+
+- Use a shared database backend (`postgres`, `mysql` or `etcd`); SQLite files
+  are not a shared multi-writer database.
+- Mount `storage.artifact_directory` and `dnssec.key_directory` on shared
+  storage at the same paths on every controller. Provision the DNSSEC master
+  key before starting the controllers (or provide the same
+  `ARCA_DNS_DNSSEC_MASTER_KEY_B64`). Per-zone file locks serialize signing,
+  artifact publication and key generation.
+- When `api.assignment_dir` / `api.maintenance_dir` are enabled, share those
+  directories as well. Assignments, `.rollout`, `.nodes` node reports and
+  maintenance policies are file-locked and reloaded from disk. On NFS mounts
+  use `lookupcache=none,actimeo=0` (or equivalent) so updates are immediately
+  visible to every controller.
+- Use identical API keys, artifact signature keys and DNSSEC settings, keep
+  clocks synchronized, and place a load balancer or reverse proxy in front of
+  the controllers. Only the controller holding
+  `<dnssec.key_directory>/.scheduler-leader.lock` runs the signature freshness
+  scheduler; a standby takes over after failover.
+- Keep shared directories writable by the controller service (under
+  `/var/lib/arca-dns` or with a systemd `ReadWritePaths` override). See the
+  [HA guide](docs/api.md#controller-high-availability) for consistency details.
+
 ## Upgrading to 0.10.0
 
 Routing configuration is unchanged. Upgrade the controller and agents normally.
