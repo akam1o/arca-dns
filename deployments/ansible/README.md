@@ -8,7 +8,11 @@ hosts for each process, on VMs or bare metal. The playbook assumes installed
 Linux, SSH with verified host keys, Python 3, sudo, systemd, synchronized
 clocks and access to trusted distribution repositories. Debian needs
 `python3-apt` and `xz-utils`; EL needs `python3-dnf` and repositories providing
-NSD, Unbound and BIRD (including EPEL where applicable). Provision firewall,
+NSD, Unbound and BIRD (including EPEL where applicable). On Debian, a missing
+dependency triggers an APT index refresh before installing the local DEB.
+The role suppresses startup of new dependency packages and disables their
+boot units until configured. Existing services keep their current policy
+unless explicitly managed. Provision firewall,
 network, database and TLS separately.
 
 ## Prepare
@@ -83,5 +87,9 @@ and `arca_verify_argv: [/usr/local/sbin/arca-lab-check, online]`.
 Reapplying with NSD/BIRD management enabled changed zero tasks on all three.
 A wrong digest stopped at the controller. Invalid YAML settings left the
 Debian agent file and PID intact, and an absent expected prefix stopped the
-agent play before AlmaLinux. Fresh OS provisioning and physical hosts were
-not exercised.
+agent play before AlmaLinux.
+
+A [separate clean install](../lab/README.md#clean-ansible-installation)
+verified the same package on three new cloud guests, with Vault-encrypted
+inputs, offline agent reboots and zero changes on replay. Physical hosts
+remain untested.

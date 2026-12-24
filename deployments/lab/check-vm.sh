@@ -2,8 +2,8 @@
 # Read-only assertions for the loopback lab. Run as root in the guest.
 set -euo pipefail
 case "$(hostname -s)" in
-  arca-dns-lab-deb) port=5353 ;;
-  arca-dns-lab-rpm) port=53 ;;
+  arca-dns-lab-deb|arca-clean-deb) port=5353 ;;
+  arca-dns-lab-rpm|arca-clean-rpm) port=53 ;;
   *) exit 1 ;;
 esac
 mode=${1:?expected online, offline, expired or rejected}
