@@ -182,7 +182,7 @@ func (a *assignments) put(c *gin.Context) {
 		assignmentError(c)
 		return
 	}
-	defer rolloutLock.Unlock()
+	defer func() { _ = rolloutLock.Unlock() }()
 	a.rollout.mu.Lock()
 	if err := a.rollout.reloadLocked(); err != nil {
 		a.rollout.mu.Unlock()
@@ -200,7 +200,7 @@ func (a *assignments) put(c *gin.Context) {
 		assignmentError(c)
 		return
 	}
-	defer assignmentLock.Unlock()
+	defer func() { _ = assignmentLock.Unlock() }()
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	old, err := a.loadLocked(site)

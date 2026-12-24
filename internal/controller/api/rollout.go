@@ -119,7 +119,7 @@ func (a *assignments) guardMutation(c *gin.Context) {
 			assignmentError(c)
 			return
 		}
-		defer lock.Unlock()
+		defer func() { _ = lock.Unlock() }()
 	}
 	a.rollout.mu.Lock()
 	defer a.rollout.mu.Unlock()
@@ -172,13 +172,13 @@ func (a *assignments) startRollout(c *gin.Context) {
 		assignmentError(c)
 		return
 	}
-	defer rolloutLock.Unlock()
+	defer func() { _ = rolloutLock.Unlock() }()
 	assignmentLock, err := statefile.AcquireLock(c.Request.Context(), a.dir, ".assignment-"+req.Site+".lock")
 	if err != nil {
 		assignmentError(c)
 		return
 	}
-	defer assignmentLock.Unlock()
+	defer func() { _ = assignmentLock.Unlock() }()
 	a.rollout.mu.Lock()
 	defer a.rollout.mu.Unlock()
 	if err := a.rollout.reloadLocked(); err != nil {
@@ -334,7 +334,7 @@ func (a *assignments) finishRollout(promote bool) gin.HandlerFunc {
 			assignmentError(c)
 			return
 		}
-		defer rolloutLock.Unlock()
+		defer func() { _ = rolloutLock.Unlock() }()
 		a.rollout.mu.Lock()
 		defer a.rollout.mu.Unlock()
 		if err := a.rollout.reloadLocked(); err != nil {

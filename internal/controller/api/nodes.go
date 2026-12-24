@@ -199,7 +199,7 @@ func (inv *inventory) setMaintenance(c *gin.Context) {
 		policyUnavailable(c)
 		return
 	}
-	defer lock.Unlock()
+	defer func() { _ = lock.Unlock() }()
 	policy, err := maintenance.Read(inv.dir, id)
 	if err != nil {
 		policyUnavailable(c)
