@@ -98,6 +98,10 @@ IPv4 Anycast・ECMP 転送、片拠点の NSD 障害、同一コードで版番�
 
 ## P3 — Kubernetes にもエージェントを配置できるようにする
 
+[DaemonSet](deployments/kubernetes/agent/README.ja.md) と systemd 拠点を同じ Controller
+で運用し、通信断中の Pod 交換、経路撤回、チェックポイントがない場合の広告抑止を
+単一ノードの K3s で確認しました。
+
 - ホスト環境と共通のエージェントと設定を使う DaemonSet の構成例を提供します。
   ホストネットワーク、53番ポートを使用するプロセス、BIRD ソケットへのアクセス、
   必要最小限の権限、ノード上の永続化方法を文書化します。

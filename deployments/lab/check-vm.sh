@@ -8,8 +8,16 @@ case "$(hostname -s)" in
 esac
 mode=${1:?expected online, offline, expired or rejected}
 cat /proc/sys/kernel/random/boot_id
-systemctl is-active --quiet arca-dns-agent
-if grep -q '127\.0\.0\.1:18080' /etc/arca-dns/agent.yaml; then
+config=/etc/arca-dns/agent.yaml
+if [[ ${2:-systemd} == pod ]]; then
+  if systemctl is-active --quiet arca-dns-agent; then exit 1; fi
+  config=/etc/arca-edge/agent.yaml
+  test -f "$config"
+  k3s crictl ps --name '^agent$' -q | grep -E '^[a-f0-9]+$'
+else
+  systemctl is-active --quiet arca-dns-agent
+fi
+if grep -q '127\.0\.0\.1:18080' "$config"; then
   if systemctl is-active --quiet arca-dns-controller; then exit 1; fi
   if [[ $mode == online ]]; then
     curl -fsS -o /dev/null http://127.0.0.1:18080/health

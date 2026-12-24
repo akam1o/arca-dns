@@ -400,7 +400,8 @@ Agents normally run on edge node operating systems, where they can control NSD/U
 
 ## Kubernetes
 
-The Kubernetes manifests are controller-focused. Agents normally run as systemd services on DNS/BGP edge nodes.
+Use the [agent DaemonSet](../deployments/kubernetes/agent/README.md) on dedicated
+DNS/BGP nodes alongside systemd sites. The following examples deploy the controller.
 
 Kustomize entrypoints:
 

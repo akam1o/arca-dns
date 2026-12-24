@@ -5,7 +5,61 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"gopkg.in/yaml.v3"
 )
+
+func TestEdgeAgentHostAccess(t *testing.T) {
+	var ds struct {
+		Spec struct {
+			UpdateStrategy struct{ Type string } `yaml:"updateStrategy"`
+			Template       struct {
+				Spec struct {
+					HostNetwork bool              `yaml:"hostNetwork"`
+					Selector    map[string]string `yaml:"nodeSelector"`
+					Token       *bool             `yaml:"automountServiceAccountToken"`
+					Containers  []struct {
+						Mounts []struct {
+							Name     string
+							ReadOnly bool `yaml:"readOnly"`
+						} `yaml:"volumeMounts"`
+					}
+					Volumes []struct {
+						Name string
+						Host struct{ Path, Type string } `yaml:"hostPath"`
+					}
+				}
+			}
+		}
+	}
+	if err := yaml.Unmarshal([]byte(readFixture(t, "kubernetes", "agent", "daemonset.yaml")), &ds); err != nil {
+		t.Fatal(err)
+	}
+	p := ds.Spec.Template.Spec
+	if !p.HostNetwork || p.Selector["arca-dns.io/edge"] != "true" || p.Token == nil || *p.Token ||
+		ds.Spec.UpdateStrategy.Type != "OnDelete" || len(p.Containers) != 1 {
+		t.Fatal("expected one host-network agent on opted-in nodes, manual replacement and no API token")
+	}
+	paths := map[string]bool{
+		"/etc/arca-edge/agent.yaml": true, "/run/bird": true, "/run/nsd": true,
+		"/var/lib/nsd/zones": false, "/etc/nsd/arca": false, "/var/lib/arca-agent-maintenance": false,
+	}
+	mounts := make(map[string]bool)
+	for _, m := range p.Containers[0].Mounts {
+		mounts[m.Name] = m.ReadOnly
+	}
+	for _, v := range p.Volumes {
+		want, known := paths[v.Host.Path]
+		got, mounted := mounts[v.Name]
+		if !known || !mounted || got != want || (v.Host.Type != "Directory" && v.Host.Type != "File") {
+			t.Errorf("unexpected host access: %+v readOnly=%v", v, got)
+		}
+		delete(paths, v.Host.Path)
+	}
+	if len(paths) > 0 {
+		t.Errorf("missing host paths: %v", paths)
+	}
+}
 
 func TestPackagePreservesOperatorConfiguration(t *testing.T) {
 	config := readFixture(t, "..", ".goreleaser.yaml")
