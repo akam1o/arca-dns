@@ -6,11 +6,17 @@ case "$(hostname -s)" in
   arca-dns-lab-rpm) port=53 ;;
   *) exit 1 ;;
 esac
-mode=${1:?expected online, offline or rejected}
+mode=${1:?expected online, offline, expired or rejected}
 cat /proc/sys/kernel/random/boot_id
 systemctl is-active --quiet arca-dns-agent
-test "$(stat -c %U /var/lib/arca-dns/arca-dns.db)" = arca-dns
-if [[ $mode == online ]]; then
+if grep -q '127\.0\.0\.1:18080' /etc/arca-dns/agent.yaml; then
+  if systemctl is-active --quiet arca-dns-controller; then exit 1; fi
+  if [[ $mode == online ]]; then
+    curl -fsS -o /dev/null http://127.0.0.1:18080/health
+    sha256sum /var/lib/nsd/zones/lab.test.zone
+  fi
+elif [[ $mode == online ]]; then
+  test "$(stat -c %U /var/lib/arca-dns/arca-dns.db)" = arca-dns
   systemctl is-active --quiet arca-dns-controller
   curl -fsS -o /dev/null http://127.0.0.1:8080/api/v1/zones/lab.test./signed
 else
@@ -22,22 +28,30 @@ import json, sys
 mode, ready = sys.argv[1:]
 s = json.load(sys.stdin)
 print(mode, ready, s["last_sync"], s["data_deadline"], s["bgp_prefixes"])
-assert mode in ("online", "offline", "rejected")
+assert mode in ("online", "offline", "expired", "rejected")
+serving = mode in ("online", "offline")
 assert ready == ("200" if mode == "online" else "503")
-assert s["offline_restored"] == (mode == "offline")
-assert s["bgp_prefixes"]["192.0.2.53/32"] == (mode != "rejected")
-assert s["data_valid"] == (mode != "rejected")
-assert s["health"] == (mode != "rejected")
+assert s["offline_restored"] == (mode in ("offline", "expired"))
+assert s["bgp_prefixes"]["192.0.2.53/32"] == serving
+assert s["data_valid"] == serving
+assert s["health"] == serving
+if mode == "expired":
+    from datetime import datetime, timezone
+    assert datetime.fromisoformat(s["data_deadline"].replace("Z", "+00:00")) <= datetime.now(timezone.utc)
+if mode == "online":
+    assert not s["is_stale"] and s["failed_zones"] == 0
 ' "$mode" "$ready"
 receiver=(birdc -s /run/arca-lab-receiver/bird.ctl)
 "${receiver[@]}" show protocols lab_sender | grep Established
 routes=$("${receiver[@]}" show route protocol lab_sender)
-if [[ $mode == rejected ]]; then
+if [[ $mode == rejected || $mode == expired ]]; then
   [[ $routes != *192.0.2.53/32* ]]
 else
   grep -F '192.0.2.53/32' <<<"$routes"
-  dig +short -p "$port" @127.0.0.1 lab.test SOA | grep 'ns1.lab.test.'
+  soa=$(dig +norecurse +dnssec +noall +comments +answer -p "$port" @127.0.0.1 lab.test SOA)
+  grep -Eq 'flags:.* aa[ ;]' <<<"$soa"
+  grep -F 'ns1.lab.test.' <<<"$soa"
+  grep -Eq 'RRSIG[[:space:]]+SOA' <<<"$soa"
   dig +short -p "$port" @127.0.0.1 www.lab.test A | grep -Fx '192.0.2.80'
   dig +tcp +short -p "$port" @127.0.0.1 www.lab.test A | grep -Fx '192.0.2.80'
-  dig +dnssec +noall +answer -p "$port" @127.0.0.1 lab.test SOA | grep -q RRSIG
 fi

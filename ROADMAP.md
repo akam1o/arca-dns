@@ -59,7 +59,9 @@ Test expiry separately with a controlled clock.
 **In progress:** [offline restart](docs/operations.md#offline-restart) is opt-in.
 Automated tests cover recovery, rejection of invalid state and reconnection.
 The [VM lab](deployments/lab/README.md) verified offline guest reboots on Debian
-13 and AlmaLinux 10.3. Cross-version upgrades and bare-metal testing remain open.
+13 and AlmaLinux 10.3, upgrades from v0.8.2 to a development snapshot, and
+route expiry and deletion reconciliation across two sites sharing a controller.
+Bare-metal testing remains open.
 
 - Publish a tested OS and package matrix for DEB/RPM + systemd. Document
   permissions, persistent paths, and NSD, optional Unbound, and BIRD setup.

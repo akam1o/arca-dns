@@ -16,6 +16,12 @@ See the [offline restart lab](../deployments/lab/README.md) for tested Debian
 agent must not take ownership of the controller's private database, keys or
 artifacts. Keep shared directories provisioned by the packaged tmpfiles rules.
 
+Back up `/etc/arca-dns` and persistent state before upgrading. Use `dpkg
+--force-confold -i ./package.deb` to retain edited Debian conffiles. RPMs built
+with `config|noreplace` keep edited YAML and may install new defaults as
+`.rpmnew`. Check for `.rpmsave` when migrating from older builds. Review
+differences locally, then restart the services and verify signed downloads.
+
 - Go toolchain
 - GoReleaser installed locally
   - https://goreleaser.com/install/

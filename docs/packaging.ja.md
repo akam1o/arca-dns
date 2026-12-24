@@ -16,6 +16,12 @@ Debian 13 と AlmaLinux 10.3 での検証手順は
 同居構成では root で動くエージェントがコントローラの DB・鍵・配布ファイルの
 所有者を変更しないよう、共有ディレクトリは同梱の tmpfiles で作成します。
 
+更新前に `/etc/arca-dns` と永続データをバックアップします。Debian では
+`dpkg --force-confold -i ./package.deb` で編集済み設定を保持できます。
+`config|noreplace` を指定した RPM では編集済み YAML を保持し、新しい既定値は
+`.rpmnew` に保存される場合があります。旧版からの移行時は `.rpmsave` も確認し、
+ローカルで差分を確認してからサービスを再起動し、署名済みゾーンの取得を確認します。
+
 - Go ツールチェーン
 - ローカルに GoReleaser をインストール
   - https://goreleaser.com/install/

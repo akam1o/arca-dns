@@ -54,5 +54,44 @@ next hop on the receiver is expected. This checks receipt, not packet forwarding
 The 2026-12-24 Proxmox run used the `0.8.3-next` snapshot with the systemd
 ownership fix. Both guests passed the reboot and reconnection checks. The
 Debian guest exercised a missing checkpoint and AlmaLinux a corrupt one.
-Installing a rebuilt snapshot over the same version was tested. A cross-version
-upgrade, physical host reboot and external Anycast forwarding remain untested.
+Physical host reboot and external Anycast forwarding remain untested.
+
+## Upgrade and shared controller follow-up
+
+On disposable guests with snapshots, we staged the published v0.8.2 packages
+over existing lab state with the agent stopped. We ran the old controller and
+recorded the SHA-256 of the signed response and both edited YAML files. Stop the
+controller before upgrading with `dpkg --force-confold -i ./new.deb` or
+`rpm -U ./new.rpm`. Compare the YAML hashes before starting either service.
+With the original RPM the operator file moved to `.rpmsave`. With the corrected
+RPM the new example went to `.rpmnew`. Both corrected packages preserved the
+configuration and signed response hashes and passed the online check. This
+exercise did not cover live upgrades or databases initialized by v0.8.2.
+
+For the three-VM test, run a dedicated controller on a third guest with the
+agent, NSD, Unbound and BIRD disabled. Use the same SQLite and DNSSEC settings
+as the local lab, enable API authentication with distinct admin and agent keys,
+and create `lab.test.` using the admin key. On each site:
+
+1. Disable and stop the local controller. Pin the remote SSH host key, use a
+   dedicated forwarding account and restrict each site key to the API destination.
+   Supervise `ssh -NT -o ExitOnForwardFailure=yes -L 127.0.0.1:18080:127.0.0.1:8080 user@controller`
+   with systemd. On AlmaLinux we used a user unit with lingering enabled.
+2. Set `controller.url` to `http://127.0.0.1:18080`, set the agent API key and
+   replace `sync.controller_signature_keys.primary` with the shared controller's
+   artifact key. Restart the agent. Run `bash check-vm.sh online` and compare
+   both zone hashes with the controller's signed download.
+3. For an accelerated expiry test set `max_offline_duration: 40s`, restart
+   both agents and wait for online checks to pass. Stop the remote controller,
+   restart the agents and run `bash check-vm.sh offline` before expiry. After
+   the deadline and health thresholds, run `bash check-vm.sh expired`. Both
+   peers lost the route with BGP still established; withdrawal was logged
+   about 2–3 seconds after the deadline. Restart the controller and verify online.
+4. Create a second zone `retire.test.` on the controller. Verify both SOAs,
+   disconnect one tunnel, then delete the second zone with its current ETag.
+   The connected site returned REFUSED while the disconnected site still
+   served its SOA. Reconnect and verify REFUSED on both. Restore the one-hour
+   window, restart the agents, resync and repeat the offline reboot test,
+   keeping the shared controller stopped until both sites have been checked.
+   Both guests preserved their deadlines and returned REFUSED for the deleted
+   zone after reboot. Restart the shared controller and check both sites online.
