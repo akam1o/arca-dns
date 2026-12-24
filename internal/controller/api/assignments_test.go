@@ -9,14 +9,13 @@ import (
 	"github.com/akam1o/arca-dns/pkg/backend"
 	"github.com/akam1o/arca-dns/pkg/config"
 	"github.com/akam1o/arca-dns/pkg/model"
+	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/zap"
 )
 
-func TestSiteAssignmentAPI(t *testing.T) {
-	logger := zap.NewNop()
-	h := NewHandler(backend.NewMemoryBackend(), nil, nil, BuildInfo{}, logger)
-	h.SetArtifactSignatureKey("test-signature-key")
+func siteConfig(t *testing.T) config.APIConfig {
+	t.Helper()
 	cfg := config.DefaultControllerConfig().API
 	cfg.Auth.Enabled = true
 	cfg.RateLimit.Enabled = false
@@ -24,8 +23,12 @@ func TestSiteAssignmentAPI(t *testing.T) {
 	cfg.Auth.APIKeyRoles = map[string]string{"admin": "admin", "a": "agent", "b": "agent"}
 	cfg.Nodes = []config.NodeConfig{{ID: "first", Site: "east", Principal: "a"}, {ID: "second", Site: "west", Principal: "b"}}
 	cfg.AssignmentDir = t.TempDir()
-	router := SetupRouter(h, &cfg, logger)
-	call := func(method, path, key, etag, body string, code int) *httptest.ResponseRecorder {
+	return cfg
+}
+
+func siteRequest(t *testing.T, router *gin.Engine) func(string, string, string, string, string, int) *httptest.ResponseRecorder {
+	t.Helper()
+	return func(method, path, key, etag, body string, code int) *httptest.ResponseRecorder {
 		t.Helper()
 		req := httptest.NewRequest(method, "/api/v1/"+path, strings.NewReader(body))
 		req.Header.Set("X-API-Key", key)
@@ -40,6 +43,15 @@ func TestSiteAssignmentAPI(t *testing.T) {
 		require.Equal(t, code, w.Code, w.Body.String())
 		return w
 	}
+}
+
+func TestSiteAssignmentAPI(t *testing.T) {
+	logger := zap.NewNop()
+	h := NewHandler(backend.NewMemoryBackend(), nil, nil, BuildInfo{}, logger)
+	h.SetArtifactSignatureKey("test-signature-key")
+	cfg := siteConfig(t)
+	router := SetupRouter(h, &cfg, logger)
+	call := siteRequest(t, router)
 	const path = "sites/east/assignment"
 	const node = "nodes/first/assignment?nonce=unique"
 	const initial = `{"zones":["lab.test."],"remove":[]}`
@@ -53,7 +65,7 @@ func TestSiteAssignmentAPI(t *testing.T) {
 	}
 	tag := call("PUT", path, "ops", "*", initial, 200).Header().Get("ETag")
 	require.NotEmpty(t, tag)
-	router = SetupRouter(h, &cfg, logger)
+	call = siteRequest(t, SetupRouter(h, &cfg, logger))
 	require.Equal(t, tag, call("GET", path, "ops", "", "", 200).Header().Get("ETag"))
 	call("GET", node, "two", "", "", 403)
 	call("GET", "zones?fields=summary", "one", "", "", 403)

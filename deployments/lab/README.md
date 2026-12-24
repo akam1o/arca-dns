@@ -178,6 +178,27 @@ After reconnect, only `a` should answer for the canary. Remove it explicitly
 at `a`, check both reports against their assignment revisions, then delete
 the test zone. Both sites retained `lab.test.` and resumed normal reporting.
 
+## Signed record rollout
+
+Keep the overlay down and assign `lab.test.` to both sites. Follow the
+[rollout API](../../docs/api.md#record-rollouts) using a temporary `stage`
+A record. Query `stage.lab.test.` with `dig +norecurse +dnssec` at
+`127.0.0.1` on each guest (Debian port 5353, AlmaLinux port 53).
+
+On 2026-12-24 only the Debian canary answered `192.0.2.81` with an RRSIG.
+Restarting the controller retained the candidate. Stopping Debian NSD and
+waiting for its failed report blocked promotion (409). Rollback, then NSD
+restart, restored NXDOMAIN at both sites with a higher serial. A healthy
+AlmaLinux canary was promoted and both signed file hashes matched.
+
+With two healthy reports required, promote `192.0.2.83` from Debian, then
+stage an update to `192.0.2.84` in AlmaLinux. Disconnect its controller
+tunnel after it applies the change. Wait for `stale`, verify promotion
+returns 409 and roll back. The isolated agent may still serve `.84` until
+reconnect. Require `.83` at both sites before deleting the temporary record
+with its current ID and the published ETag. Run `arca-lab-check online` at
+each site and verify identical signed files and SOAs.
+
 ## Maintenance with ECMP
 
 Enable [node maintenance](../../docs/api.md#node-maintenance-opt-in) before
