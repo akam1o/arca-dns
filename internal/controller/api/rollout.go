@@ -113,6 +113,14 @@ func (a *assignments) guardMutation(c *gin.Context) {
 	if c.Request.Method == http.MethodGet || c.Request.Method == http.MethodHead || c.Param("name") == "" {
 		return
 	}
+	if a.dir != "" {
+		lock, err := statefile.AcquireLock(c.Request.Context(), a.dir, ".rollout.lock")
+		if err != nil {
+			assignmentError(c)
+			return
+		}
+		defer lock.Unlock()
+	}
 	a.rollout.mu.Lock()
 	defer a.rollout.mu.Unlock()
 	if err := a.rollout.reloadLocked(); err != nil {

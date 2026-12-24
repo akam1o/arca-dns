@@ -138,6 +138,10 @@ func TestTwoControllersShareControlState(t *testing.T) {
 	var candidate rollout
 	require.NoError(t, json.Unmarshal(staged.Body.Bytes(), &candidate))
 	require.Equal(t, candidateTag, b.do("GET", rolloutPath, "ops", "", "").Header().Get("ETag"))
+	// The active rollout blocks zone mutations and canary assignment changes
+	// on the peer controller too.
+	require.Equal(t, 409, b.do("DELETE", zone, "ops", base, "").Code)
+	require.Equal(t, 409, b.do("PUT", "sites/east/assignment", "ops", latestTagB, selection).Code)
 
 	report.Serials = map[string]uint32{"lab.test.": candidate.Serial}
 	report.LastSync = time.Now().UTC()

@@ -489,3 +489,14 @@ Verified against the two controllers:
   the update on ctrl2 succeeded with serial `2026122402`; ctrl1 restarted and
   agreed on the version/serial, and both served an identical 4,297,843-byte
   signed artifact (SHA-256 `712844a0…f6de7d5`).
+
+We also placed HAProxy on ctrl1 (`:18080`, `/ready` health checks to both
+controllers) and repeated the API/rollout flow through the load balancer.
+Concurrent updates through the load balancer still produced one 200 and one
+409; a rollout staged and made ready through the load balancer was promoted
+while ctrl2 was stopped, and after ctrl2 restarted it agreed on the published
+zone and had no active rollout. Finally, we switched both controllers to the
+etcd backend (`etcd` v3.6.7, prefix `/arca-dns-ha`) and repeated the shared
+create/update, assignment CAS, maintenance/node-report and split-report
+canary promotion checks successfully; the lab was then restored to the
+PostgreSQL configuration.
