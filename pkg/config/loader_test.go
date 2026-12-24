@@ -13,6 +13,34 @@ import (
 
 const validTestAPIKeyHash = "sha256:0000000000000000000000000000000000000000000000000000000000000000"
 const alternateValidTestAPIKeyHash = "sha256:1111111111111111111111111111111111111111111111111111111111111111"
+
+func TestNodeIdentityValidation(t *testing.T) {
+	cfg := DefaultControllerConfig().API
+	cfg.Auth.Enabled = true
+	cfg.Auth.APIKeyRoles = map[string]string{"a": "agent", "b": "agent", "ops": "admin"}
+	node := NodeConfig{ID: "eu-1", Site: "eu", Principal: "a"}
+	cfg.Nodes = []NodeConfig{node}
+	require.NoError(t, validateNodes(&cfg))
+	for _, invalid := range []NodeConfig{
+		{ID: "eu-1", Site: "us", Principal: "b"},
+		{ID: "us", Site: "us", Principal: "a"},
+		{ID: "us", Site: "us", Principal: "ops"},
+		{ID: "us", Site: "us", Principal: "missing"},
+		{ID: "..", Site: "us", Principal: "b"},
+		{ID: "us", Principal: "b"},
+	} {
+		cfg.Nodes = []NodeConfig{node, invalid}
+		require.Error(t, validateNodes(&cfg))
+	}
+	cfg.Nodes = []NodeConfig{node}
+	cfg.Auth.Enabled = false
+	require.Error(t, validateNodes(&cfg))
+	agent := DefaultAgentConfig().Controller
+	agent.NodeID = "eu-1"
+	agent.APIKey = ""
+	require.ErrorContains(t, validateAgentControllerConfig(&agent), "node_id")
+}
+
 const validTestArtifactSignatureKey = "test-artifact-signature-key-32-bytes"
 const validYAMLArtifactSignatureKey = "yaml-artifact-signature-key-32-bytes"
 const validEnvArtifactSignatureKey = "env-artifact-signature-key-32-bytes"

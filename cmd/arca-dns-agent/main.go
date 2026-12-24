@@ -16,6 +16,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -482,6 +483,7 @@ func runDaemon(cmd *cobra.Command, args []string) error {
 	}
 
 	// Monitor health status and trigger reloads
+	var latest atomic.Pointer[health.HealthStatus]
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
@@ -493,6 +495,9 @@ func runDaemon(cmd *cobra.Command, args []string) error {
 			case status, ok := <-healthStatusChan:
 				if !ok {
 					return // Channel closed
+				}
+				if cfg.Controller.NodeID != "" {
+					latest.Store(&status)
 				}
 				logger.Debug("Health status update",
 					zap.Bool("healthy", status.Healthy),
@@ -519,6 +524,27 @@ func runDaemon(cmd *cobra.Command, args []string) error {
 		cancel()
 		wg.Wait()
 		return fmt.Errorf("start status server: %w", err)
+	}
+	if cfg.Controller.NodeID != "" {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			ticker := time.NewTicker(10 * time.Second)
+			defer ticker.Stop()
+			for {
+				select {
+				case <-ctx.Done():
+					return
+				case <-ticker.C:
+					if status := latest.Load(); status != nil {
+						report := nodeReport(syncer, status, routeCtrl, bgpControlStatus(cfg, routeCtrl, birdConfigStatus))
+						if err := client.ReportNode(ctx, report); err != nil && ctx.Err() == nil {
+							logger.Warn("Node status report failed", zap.Error(err))
+						}
+					}
+				}
+			}
+		}()
 	}
 	wg.Add(1)
 	go func() {

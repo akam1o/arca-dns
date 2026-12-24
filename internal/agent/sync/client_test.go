@@ -16,7 +16,34 @@ import (
 	"time"
 
 	"github.com/akam1o/arca-dns/pkg/config"
+	"github.com/akam1o/arca-dns/pkg/model"
 )
+
+func TestReportNodeNoRetries(t *testing.T) {
+	var calls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		if req.Method != "PUT" || req.URL.Path != "/api/v1/nodes/eu-1/status" || req.Header.Get("X-API-Key") != "test-key" {
+			t.Error("unexpected node request")
+		}
+		if calls.Add(1) == 1 {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer server.Close()
+	c, err := NewClient(config.ControllerClientConfig{NodeID: "eu-1", URL: server.URL, APIKey: "test-key", RetryAttempts: 3})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	if err := c.ReportNode(t.Context(), model.NodeReport{}); err == nil || calls.Load() != 1 {
+		t.Fatal("failed observation should be discarded without retry")
+	}
+	if err := c.ReportNode(t.Context(), model.NodeReport{}); err != nil {
+		t.Fatal(err)
+	}
+}
 
 func requireTCPListener(t *testing.T) {
 	t.Helper()

@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -257,7 +258,26 @@ func validateControllerAPIConfig(api *APIConfig, observability *ObservabilityCon
 	if err := validateControllerAuthExposure(api.Listen, api.Auth); err != nil {
 		return err
 	}
+	if err := validateNodes(api); err != nil {
+		return err
+	}
 	return validateControllerRateLimitConfig(&api.RateLimit)
+}
+
+var nodeIdentifier = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,62}$`)
+
+func validateNodes(api *APIConfig) error {
+	ids, principals := map[string]bool{}, map[string]bool{}
+	for i, node := range api.Nodes {
+		if !nodeIdentifier.MatchString(node.ID) || !nodeIdentifier.MatchString(node.Site) || ids[node.ID] {
+			return fmt.Errorf("api.nodes[%d]: invalid id or site, or duplicate id", i)
+		}
+		if !api.Auth.Enabled || api.Auth.APIKeyRoles[node.Principal] != apiKeyRoleAgent || principals[node.Principal] {
+			return fmt.Errorf("api.nodes[%d]: a dedicated authenticated agent principal is required", i)
+		}
+		ids[node.ID], principals[node.Principal] = true, true
+	}
+	return nil
 }
 
 func validateControllerRateLimitConfig(cfg *RateLimitConfig) error {
@@ -933,6 +953,9 @@ func ValidateAgentConfig(cfg *AgentConfig) error {
 }
 
 func validateAgentControllerConfig(cfg *ControllerClientConfig) error {
+	if cfg.NodeID != "" && (!nodeIdentifier.MatchString(cfg.NodeID) || strings.TrimSpace(cfg.APIKey) == "") {
+		return fmt.Errorf("controller.node_id requires a valid node ID and controller.api_key")
+	}
 	controllerURL, err := normalizeControllerURL(cfg.URL)
 	if err != nil {
 		return err

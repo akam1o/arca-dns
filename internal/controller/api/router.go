@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"runtime/debug"
 	"strings"
+	"time"
 
 	"github.com/akam1o/arca-dns/pkg/config"
 	"github.com/akam1o/arca-dns/pkg/middleware"
@@ -86,6 +87,14 @@ func SetupAPIRouter(handler *Handler, cfg *config.APIConfig, logger *zap.Logger)
 	}
 
 	authEnabled := cfg != nil && cfg.Auth.Enabled
+	if authEnabled && len(cfg.Nodes) > 0 {
+		inv := &inventory{now: time.Now}
+		for _, node := range cfg.Nodes {
+			inv.nodes = append(inv.nodes, nodeView{NodeConfig: node})
+		}
+		protected.GET("/nodes", middleware.RequireRole(middleware.AuthRoleAdmin), inv.list)
+		protected.PUT("/nodes/:id/status", inv.update)
+	}
 	zoneManagement := protected.Group("")
 	zoneManagement.Use(permissionGuard(authEnabled, middleware.AuthPermissionManageZones), requestValidator.Middleware())
 	rawZoneManagement := protected.Group("")

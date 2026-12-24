@@ -145,3 +145,20 @@ version), 353 UDP and 353 TCP probes returned correct authoritative answers.
 This measures sampled availability during planned maintenance. It does not
 establish zero loss during unexpected failures, compatibility between different
 application revisions, or behavior on a physical router.
+
+## Node status checks
+
+Configure [node reporting](../../docs/api.md#node-inventory-opt-in) with a
+separate agent key per guest. On the controller use a root-only header file
+containing `X-API-Key: <admin key>` and run:
+
+```sh
+curl -fsS -H @/root/admin.hdr http://127.0.0.1:8080/api/v1/nodes | python3 -m json.tool
+```
+
+In the three-guest lab both agents reported the same `lab.test.` serial.
+Stopping the Debian SSH tunnel for over 30 seconds changed only its state to
+`stale`; local DNS and routing remained healthy. Restarting the tunnel restored
+`recent`. Stopping NSD on AlmaLinux left reports `recent` with `dns_healthy`
+and `bgp_announced` both false. Start NSD again and check both nodes. A site
+key must receive HTTP 403 for listing nodes or reporting for the other site.
