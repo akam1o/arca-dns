@@ -74,10 +74,10 @@ nfpms:
 
       - src: ./configs/controller.example.yaml
         dst: /etc/arca-dns/controller.yaml
-        type: config
+        type: config|noreplace
       - src: ./configs/agent.example.yaml
         dst: /etc/arca-dns/agent.yaml
-        type: config
+        type: config|noreplace
 
       - src: ./packaging/sysusers.d/arca-dns.conf
         dst: /usr/lib/sysusers.d/arca-dns.conf

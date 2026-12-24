@@ -7,6 +7,15 @@ import (
 	"testing"
 )
 
+func TestPackagePreservesOperatorConfiguration(t *testing.T) {
+	config := readFixture(t, "..", ".goreleaser.yaml")
+	for _, service := range []string{"agent", "controller"} {
+		assertContainsAll(t, "package configuration", config, []string{
+			"dst: /etc/arca-dns/" + service + ".yaml\n        type: config|noreplace",
+		})
+	}
+}
+
 func TestAgentDoesNotTakeOwnershipOfControllerDirectories(t *testing.T) {
 	agent := readFixture(t, "..", "packaging", "systemd", "arca-dns-agent.service")
 	for _, line := range strings.Split(agent, "\n") {
