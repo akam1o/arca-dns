@@ -30,7 +30,7 @@ routes during a controller outage.
 
 | Environment | Verified | Still open |
 | --- | --- | --- |
-| Debian 13 and AlmaLinux 10.3 VMs | Offline restart, published package upgrades, BIRD compatibility and repeatable Ansible runs | Physical host installation and recovery |
+| Debian 13 and AlmaLinux 10.3 VMs | Offline restart, published package upgrades, BIRD compatibility and repeatable Ansible runs | Physical host installation and recovery (deferred to v1.0.0) |
 | FRR 10.3 and 10.6.1 on systemd | IPv4 BGP and BFD with FRR and BIRD receivers; withdrawal after agent SIGKILL on Debian | Independent daemon failures and recovery |
 | [Two-node K3s lab](deployments/lab/README.md#two-node-k3s-forwarding-and-abrupt-loss) | IPv4 Anycast, ECMP, BFD and node loss with BIRD; FRR manifests rendered and tested | Live FRR tests on Kubernetes |
 | IPv6 | Selective withdrawal of an FRR `network` statement | End-to-end Anycast DNS over UDP and TCP |
@@ -46,7 +46,10 @@ Versions indicate priorities. Dates and scope remain open.
 | P0 | FRR on K3s and systemd | Restart `bgpd`, `bfdd` and `zebra` separately. Recover from VTY socket replacement without manual Pod replacement. Compare agent status with peer routes and DNS answers throughout. |
 | P0 | Dual-stack Anycast | Query one IPv4 and one IPv6 VIP over UDP and TCP through an ECMP router. Fail each address family separately and verify that the other keeps serving. Measure loss and convergence with and without BFD. |
 | P1 | Monitoring | Publish Prometheus rules, Grafana dashboards and alert examples. Trigger and clear alerts for stale sync, SOA divergence, approaching signature and offline deadlines, DNS failures and BGP/BFD loss. |
-| P1 | Bare metal | Install and upgrade a physical host, repeat Ansible with zero changes, then reboot offline. Verify the expected serials and routes with valid state and no advertisement with corrupt or missing state. |
+
+Physical host installation, upgrades and offline reboot verification are
+deferred to v1.0.0 production readiness; VM tests cover routing, DNS and sync
+failure behaviour for this milestone.
 
 **Combined outage test:** disconnect both sites from the controller beyond
 `max_staleness`. Confirm that a sync alert fires while healthy sites keep
@@ -73,3 +76,6 @@ times for signed updates.
 BIRD is deprecated. Remove it only after FRR passes the outage tests across
 supported deployment methods and operators have a tested migration and rollback
 procedure. Publish the supported OS, routing daemon and deployment matrix.
+Before production readiness, install and upgrade a physical host, repeat
+Ansible with zero changes, then reboot offline. Verify the expected serials
+and routes with valid state and no advertisement with corrupt or missing state.
