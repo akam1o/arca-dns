@@ -61,6 +61,8 @@ increase the 60s grace if necessary). Force deletion, SIGKILL or socket
 failure can leave host BIRD advertising. Fence the node or disable its
 Static protocols and verify withdrawal before proceeding. The optional
 [host guard](../../route-guard/README.md) handles process death, including SIGKILL.
+For a stalled agent that still holds the lock, add the
+[route loop watchdog](../../route-guard/README.md#optional-route-loop-watchdog).
 A replacement
 clears old announcements and checks local health and required zones.
 Release maintenance when healthy. Check `/ready`, `/status`, signed SOA,

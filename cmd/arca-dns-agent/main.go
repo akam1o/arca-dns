@@ -413,6 +413,12 @@ func runDaemon(cmd *cobra.Command, args []string) error {
 	// Create wait group for goroutines
 	var wg sync.WaitGroup
 
+	if prefixes, ok := controlLoop.(*bird.PrefixLoop); ok {
+		if err := startRouteWatchdog(ctx, prefixes, cfg.Health.CheckInterval, logger); err != nil {
+			return err
+		}
+	}
+
 	// Start zone sync loop
 	wg.Add(1)
 	go func() {
@@ -938,6 +944,10 @@ func newStatusRouter(cfg *config.AgentConfig, syncer *zonesync.Syncer, checker *
 			"status": "ok",
 		})
 	})
+
+	if prefixes, ok := routeCtrl.(*bird.PrefixLoop); ok {
+		router.GET("/live/routes", routeLiveness(prefixes.LastCycle, cfg.Health.CheckInterval))
+	}
 
 	// Ready endpoint (readiness check)
 	router.GET("/ready", func(c *gin.Context) {
