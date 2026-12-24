@@ -41,6 +41,49 @@ Labels are optional. On the agent set `controller.node_id` and the corresponding
   prefix maps are omitted independently above 128 entries. The zone count includes
   tracked zones with failures. See OpenAPI for all fields.
 
+### Site assignments
+
+By default agents sync all zones. Enabling `api.assignment_dir` switches **all
+agent credentials** to site-based access. Legacy agents lose list access (403)
+and can eventually withdraw routes. Upgrade binaries first, provision authenticated
+nodes and plan the switch within your offline budget. Use one controller writer,
+HTTPS or protected loopback transport, and a dedicated, backed-up directory:
+
+```sh
+install -d -m 0700 -o arca-dns -g arca-dns /var/lib/arca-dns/assignments
+```
+
+Set `api.assignment_dir` to this path and restart. Initialize every configured
+site with its complete set, including explicit removals for previously managed
+zones. Use a private admin header file and a `BASE` URL ending in `/api/v1`.
+
+```sh
+url="$BASE/sites/east/assignment"
+curl -fsSi -X PUT -H @/root/admin.hdr -H 'If-None-Match: *' \
+  -H 'Content-Type: application/json' -d '{"zones":["example.org."],"remove":[]}' "$url"
+curl -fsSi -H @/root/admin.hdr "$url"
+```
+
+Set each agent's `controller.site` to its configured site alongside `node_id`.
+Require `sync.verify_checksums`, `sync.verify_signatures` and a matching signing
+key; keep `controller.allow_plaintext_api_key` false. Restart one agent at a time.
+Old global checkpoints cannot bootstrap site mode. Verify a recent `/nodes`
+report with matching `report.assignment_revision`, expected SOAs and routes.
+The revision identifies the last completed zone reconciliation, not a pinned
+version of zone contents. All assigned sites fetch the latest signed data.
+
+For updates replace `If-None-Match: *` with `If-Match: "REVISION"` using the
+current quoted ETag (412 on mismatch). Both arrays are required; use unique
+lowercase absolute names. Move a name from `zones` to `remove` to stop serving
+it (409 for omission). Removals persist until reassignment, even if omitted in
+later requests. The stored JSON is limited to 1 MiB. Use only the API to edit it.
+Unassign everywhere and verify convergence before deleting a source zone.
+Agents reject incomplete plans, defer deletions on download failures and
+recheck the revision before removal. Updates across sites are independent.
+Disconnected nodes may continue serving their last verified data within the
+offline window. Keep identical coverage on sites advertising a shared Anycast
+address; test partial assignments on isolated paths.
+
 ### Node maintenance (opt-in)
 
 Use one controller writer and one agent per ID. Configure node reporting first.

@@ -40,6 +40,78 @@ tags:
     description: Health and status endpoints
 
 paths:
+  /sites/{site}/assignment:
+    parameters:
+      - {name: site, in: path, required: true, schema: {type: string}}
+    get:
+      operationId: getSiteAssignment
+      summary: Read the site assignment (admin only)
+      responses:
+        '200':
+          description: Current selection and revision
+          headers:
+            ETag: {schema: {type: string}}
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/SiteAssignment'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {description: Unknown or uninitialized site}
+        '503': {description: Store unavailable}
+    put:
+      operationId: putSiteAssignment
+      summary: Replace a site assignment (admin only)
+      description: Requires api.assignment_dir. Use unique lowercase absolute names. Removals persist until reassignment.
+      parameters:
+        - {name: If-None-Match, in: header, description: 'Create only: *', schema: {type: string}}
+        - {name: If-Match, in: header, description: 'Update only: current quoted ETag', schema: {type: string}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/ZoneSelection'}
+      responses:
+        '200':
+          description: Persisted assignment
+          headers:
+            ETag: {schema: {type: string}}
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/SiteAssignment'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {description: Unknown site}
+        '409': {description: Explicit removal required}
+        '412': {description: Missing or stale precondition}
+        '503': {description: Store unavailable}
+  /nodes/{id}/assignment:
+    get:
+      operationId: getNodeAssignment
+      summary: Fetch a signed selection for this agent
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: string}}
+        - {name: nonce, in: query, required: true, schema: {type: string, minLength: 1, maxLength: 128}}
+      responses:
+        '200':
+          description: Node-specific assignment signed over the assignment domain prefix and raw response bytes
+          headers:
+            X-Zone-Signature: {schema: {type: string}}
+            X-Zone-Signature-Key-ID: {schema: {type: string}}
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - {$ref: '#/components/schemas/SiteAssignment'}
+                  - type: object
+                    required: [node_id, nonce]
+                    properties:
+                      node_id: {type: string}
+                      nonce: {type: string}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '503': {description: Assignment unavailable}
   /nodes:
     get:
       tags: [health]
@@ -1335,11 +1407,26 @@ components:
       description: Optional Bearer token for observability endpoints when observability.auth_token is configured.
 
   schemas:
+    ZoneSelection:
+      type: object
+      required: [zones, remove]
+      properties:
+        zones: {type: array, uniqueItems: true, items: {type: string}}
+        remove: {type: array, uniqueItems: true, items: {type: string}}
+    SiteAssignment:
+      allOf:
+        - {$ref: '#/components/schemas/ZoneSelection'}
+        - type: object
+          required: [site, revision]
+          properties:
+            site: {type: string}
+            revision: {type: string}
     NodeReport:
       type: object
       additionalProperties: false
       required: [version, last_health_check, bgp_control_status]
       properties:
+        assignment_revision: {type: string, description: Last fully reconciled site assignment}
         applied_policy: {type: string, description: Last applied maintenance instruction and revision}
         version: {type: string, minLength: 1, maxLength: 128}
         last_health_check: {type: string, format: date-time}

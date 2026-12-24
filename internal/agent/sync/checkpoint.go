@@ -28,10 +28,11 @@ type checkpointZone struct {
 }
 
 type checkpoint struct {
-	Controller   string
-	Synced       time.Time
-	OfflineLimit time.Duration
-	Zones        []checkpointZone
+	Site, NodeID, AssignmentRevision string
+	Controller                       string
+	Synced                           time.Time
+	OfflineLimit                     time.Duration
+	Zones                            []checkpointZone
 }
 
 type checkpointEnvelope struct {
@@ -80,6 +81,9 @@ func (s *Syncer) saveCheckpoint() error {
 		return s.invalidateCheckpoint()
 	}
 	cp := checkpoint{Controller: s.client.baseURL, Synced: s.GetLastSuccessTime(), OfflineLimit: s.config.MaxOfflineDuration}
+	if s.client.config.Site != "" {
+		cp.Site, cp.NodeID, cp.AssignmentRevision = s.client.config.Site, s.client.config.NodeID, s.AssignmentRevision()
+	}
 	for name, state := range states {
 		cp.Zones = append(cp.Zones, checkpointZone{
 			Name: name, Version: state.Version, Signature: state.signature, KeyID: state.keyID,
@@ -141,6 +145,9 @@ func (s *Syncer) loadCheckpoint(now time.Time) (*checkpoint, error) {
 	var cp checkpoint
 	if err := json.Unmarshal(envelope.Payload, &cp); err != nil {
 		return nil, err
+	}
+	if cp.Site != s.client.config.Site || (cp.Site != "" && (cp.NodeID != s.client.config.NodeID || cp.AssignmentRevision == "")) {
+		return nil, errors.New("checkpoint assignment identity mismatch")
 	}
 	if cp.Controller != s.client.baseURL || len(cp.Zones) == 0 || cp.OfflineLimit < s.config.MaxOfflineDuration {
 		return nil, errors.New("checkpoint does not match controller, zone set or offline limit")
@@ -223,6 +230,7 @@ func (s *Syncer) restoreCheckpoint(ctx context.Context) error {
 	}
 	s.mu.Lock()
 	s.zoneStates, s.lastSuccess, s.restored = states, cp.Synced, true
+	s.assignmentRevision = cp.AssignmentRevision
 	s.mu.Unlock()
 	s.logger.Info("Restored verified offline checkpoint", zap.Int("zones", len(states)), zap.Time("last_sync", cp.Synced))
 	return nil

@@ -163,6 +163,21 @@ Stopping the Debian SSH tunnel for over 30 seconds changed only its state to
 and `bgp_announced` both false. Start NSD again and check both nodes. A site
 key must receive HTTP 403 for listing nodes or reporting for the other site.
 
+## Site assignments
+
+With the ECMP overlay removed, follow [site assignments](../../docs/api.md#site-assignments)
+to assign `lab.test.` to both sites. Create a second zone `canary.test.` and
+assign it only to `a`. On 2026-12-24 Debian answered authoritative SOA while
+AlmaLinux returned REFUSED. Site `b` received 403 for the unassigned artifact,
+metadata, other node's assignment and global summary. Omission returned 409;
+a stale ETag returned 412. After assigning both sites, signed file hashes matched.
+
+Disconnect `b` and restart its agent, explicitly remove `canary.test.` at `b`,
+then restart the controller. Verify offline DNS and BGP before reconnecting.
+After reconnect, only `a` should answer for the canary. Remove it explicitly
+at `a`, check both reports against their assignment revisions, then delete
+the test zone. Both sites retained `lab.test.` and resumed normal reporting.
+
 ## Maintenance with ECMP
 
 Enable [node maintenance](../../docs/api.md#node-maintenance-opt-in) before

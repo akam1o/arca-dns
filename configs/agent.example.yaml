@@ -3,6 +3,8 @@
 controller:
   # Optional: report status every 10s using this node's dedicated agent API key.
   # node_id: dns-01
+  # Only with api.assignment_dir and a matching initialized site:
+  # site: east
   # Optional. Initialize the controller policy first; empty local state blocks BGP.
   # maintenance_dir: /var/lib/arca-agent-maintenance
   # Prefer https:// when the controller is not reached over loopback.

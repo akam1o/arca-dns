@@ -40,6 +40,45 @@ Health/readiness/status endpoint（`/health`, `/ready`, `/status`）は認証不
   SOA シリアルとプレフィックスの内訳はそれぞれ 128 件を超えると省略されます。
   ゾーン数には同期失敗中の管理対象も含みます。
 
+### 拠点別のゾーン割り当て
+
+既定では全ゾーンを同期します。`api.assignment_dir` を設定すると、**全 Agent のキー**
+に拠点別の制限がかかります。旧 Agent は一覧取得が 403 になり、期限切れで経路を
+撤回する可能性があります。先にバイナリを更新して認証付きノードを登録し、
+オフライン許容時間内に切り替えてください。書き込みは単一 Controller に限定し、
+HTTPS または保護されたループバック通信を使います。専用の保存先を作り、バックアップします。
+
+```sh
+install -d -m 0700 -o arca-dns -g arca-dns /var/lib/arca-dns/assignments
+```
+
+このパスを `api.assignment_dir` に設定して再起動します。各拠点の配布対象をすべて
+登録し、以前の管理対象から外す名前も明示します。管理者だけが読めるヘッダーファイルを
+使い、`BASE` は `/api/v1` までの URL とします。
+
+```sh
+url="$BASE/sites/east/assignment"
+curl -fsSi -X PUT -H @/root/admin.hdr -H 'If-None-Match: *' \
+  -H 'Content-Type: application/json' -d '{"zones":["example.org."],"remove":[]}' "$url"
+curl -fsSi -H @/root/admin.hdr "$url"
+```
+
+Agent の `controller.node_id` に対応する `controller.site` を指定します。
+`sync.verify_checksums` と `sync.verify_signatures` を有効にし、対応する署名鍵を設定して
+`controller.allow_plaintext_api_key` は false にします。1 台ずつ再起動してください。
+全ゾーン同期時のチェックポイントは拠点別同期に流用できません。`/nodes` の新しい報告で
+`report.assignment_revision` と登録した版の一致、SOA、経路を確認します。この版は
+最後に同期を完了した割り当てを示します。ゾーン内容は各配布先で常に最新版を取得します。
+
+更新時は `If-None-Match: *` を最新 ETag の `If-Match: "REVISION"` に置き換えます
+（不一致は 412）。両方の配列が必須です。末尾にドットを付けた小文字の名前を重複なく
+指定し、解除時は `zones` から `remove` に移します（単なる省略は 409）。解除指示は
+以後の更新で省略しても再割り当てまで残ります。保存する JSON の上限は 1 MiB です。
+変更には API を使用してください。元ゾーンを削除する前に全拠点で解除完了を確認します。
+Agent は不完全な一覧を拒否し、取得失敗時には削除を保留して、削除直前にも版を再確認します。
+拠点ごとの更新は独立しており、通信断中は期限内の配信が続く場合があります。
+同じ Anycast アドレスを広告する拠点は配布対象を揃え、部分配布の試験は経路を隔離して行います。
+
 ### ノードのメンテナンス（任意）
 
 単一の Controller と、ID ごとに 1 台の Agent で使用します。先にノード報告を設定し、

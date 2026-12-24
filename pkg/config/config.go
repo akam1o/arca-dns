@@ -90,6 +90,7 @@ type NodeConfig struct {
 
 // APIConfig configures the controller's REST API server.
 type APIConfig struct {
+	AssignmentDir  string       `mapstructure:"assignment_dir"`
 	Nodes          []NodeConfig `mapstructure:"nodes"`
 	MaintenanceDir string       `mapstructure:"maintenance_dir"`
 
@@ -348,6 +349,8 @@ type StorageConfig struct {
 
 // ControllerClientConfig configures agent's connection to controller.
 type ControllerClientConfig struct {
+	// Site opts into signed, explicit site assignments.
+	Site string `mapstructure:"site"`
 	// NodeID enables periodic status reports when non-empty.
 	NodeID         string `mapstructure:"node_id"`
 	MaintenanceDir string `mapstructure:"maintenance_dir"`

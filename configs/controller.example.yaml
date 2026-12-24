@@ -6,6 +6,8 @@ api:
   #   - {id: dns-01, site: east, principal: agent, labels: {os: debian}}
   # Optional single-controller maintenance store. See docs/api.md before enabling.
   # maintenance_dir: /var/lib/arca-dns/maintenance
+  # Global switch: requires site-aware agents. See docs/api.md before enabling.
+  # assignment_dir: /var/lib/arca-dns/assignments
   listen: "0.0.0.0:8080"
   # HMAC key for X-Zone-Signature on signed zone artifacts.
   # Required when api.auth.enabled is true. Agents that enable

@@ -104,6 +104,9 @@ func SetupAPIRouter(handler *Handler, cfg *config.APIConfig, logger *zap.Logger)
 	rawZoneManagement.Use(permissionGuard(authEnabled, middleware.AuthPermissionManageZones), rawZoneRequestValidator.Middleware())
 	syncArtifacts := protected.Group("")
 	syncArtifacts.Use(permissionGuard(authEnabled, middleware.AuthPermissionReadSyncArtifacts), requestValidator.Middleware())
+	if authEnabled && cfg.AssignmentDir != "" {
+		registerAssignments(protected, syncArtifacts, cfg, handler)
+	}
 	{
 		// Zone management
 		zoneManagement.POST("/zones", handler.CreateZone)

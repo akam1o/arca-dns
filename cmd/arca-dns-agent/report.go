@@ -9,7 +9,8 @@ import (
 
 func nodeReport(s *zonesync.Syncer, status *health.HealthStatus, routes routeStatus, control string) model.NodeReport {
 	r := model.NodeReport{
-		Version: version, LastCheck: status.LastCheck, DNSHealthy: status.DNSHealthy,
+		AssignmentRevision: s.AssignmentRevision(),
+		Version:            version, LastCheck: status.LastCheck, DNSHealthy: status.DNSHealthy,
 		LastSync: s.GetLastSuccessTime(), SyncStale: s.IsStale(), OfflineRestored: s.Restored(),
 		FailedZones: s.FailedZoneCount(), BGPControl: control,
 	}
