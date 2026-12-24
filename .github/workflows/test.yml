@@ -26,6 +26,10 @@ jobs:
           ansible-playbook -i inventory.example.yml site.yml --syntax-check
       - name: Check Kubernetes handoff observations
         run: python -m unittest discover -s deployments/kubernetes/agent
+      - name: Check Anycast lab probes
+        run: |
+          bash -n deployments/lab/ecmp.sh
+          python -m unittest discover -s deployments/lab
 
   test:
     runs-on: ubuntu-latest

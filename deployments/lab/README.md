@@ -185,6 +185,66 @@ This measures sampled availability during planned maintenance. It does not
 establish zero loss during unexpected failures, compatibility between different
 application revisions, or behavior on a physical router.
 
+### Two-node K3s forwarding and abrupt loss
+
+Use the [planned handoff](../kubernetes/agent/handoff.md) nodes in the same
+site. In this topology `arca-clean-ctrl` hosts the DNS controller, client
+and common router, `arca-clean-deb` is `site1` and `arca-clean-edge` is
+`site2`. Use only isolated disposable guests. Install the overlay dependencies
+above, Python 3 and `procps`. Ensure the VIP and test prefixes do not overlap
+the Pod and Service networks. Keep the K3s API and management connections
+separate from the overlay.
+
+1. Provision host files and local peers as for the DaemonSet. Stop and
+   disable both systemd agents. Set up the `key`, `site` and `edge` steps
+   above **before** creating Pods: restarting NSD and BIRD can replace socket
+   directories. For these guest names `ecmp.sh` leaves agent startup to K3s.
+   Start the route guards and deploy the DaemonSet. Verify both nodes are
+   serving and run `bash ecmp.sh check both`.
+2. On the controller guest run `python3 sample_ecmp.py 60 > /root/samples.log`.
+   The sampler issues independent, single-attempt UDP and TCP queries about
+   every 200 ms with a one-second dig timeout. It samples kernel next hops
+   about every 50 ms. UTC `paths` lines print on change; DNS results print
+   after sampling, timestamped at query start. Require authoritative answers
+   with the expected address and NSID. Exit 1 indicates a failed sample;
+   inspect the counts and timestamps. Verify the baseline and final routing
+   states separately with `ecmp.sh check`.
+3. During the planned run hold `site2`, check `site1`, then release `site2`
+   and check `both`. In a separate run pause only the disposable worker VM
+   from the hypervisor with the other path healthy. Record synchronized UTC
+   times before and after the pause command. Verify single-path forwarding
+   after convergence. Always resume the VM, including on failure. Check
+   both peers, controller reports and signed DNS again.
+4. Delete the DaemonSet, wait for Pod termination and run `ecmp.sh clean`
+   on all guests. Repeat with `ECMP_BFD=on` on **both** `site` invocations
+   and `edge`. BGP uses a 9s hold timer, 3s keepalive and graceful restart
+   disabled. The optional BFD session uses 200 ms and multiplier 3 on test
+   links. Require both sessions Up using `ip netns exec arca-edge birdc
+   -s /run/arca-ecmp/bird.ctl show bfd sessions`. Clean up as above.
+
+#### Observations (2026-12-24)
+
+Debian 13, BIRD 2.17.6, K3s v1.37.4+k3s1, one run per scenario. The client
+queried `192.0.2.53` through the common router. Counts include the healthy
+part of each run. The planned run lasted 46 seconds; each pause run lasted
+21 seconds. Loss means a failed DNS probe, including timeouts.
+
+| Scenario | UDP failures | TCP failures | First site1-only route after pause command returned |
+|---|---:|---:|---:|
+| Maintenance and release | 0/223 | 0/223 | n/a |
+| Worker pause, BGP only | 19/102 | 11/102 | 6.135 s |
+| Worker pause, BGP with BFD | 2/102 | 1/102 | 0.592 s |
+
+The pause commands themselves took 0.645 and 0.649 s respectively. These
+are sampled times across synchronized hypervisor and router clocks; the
+exact instant the guest froze is unknown. BIRD reported `Hold timer expired`
+and `BFD session down` respectively. After each withdrawal all 32 UDP and
+32 TCP verification queries reached site1. On resume, check guest clock
+sync and allow for BGP error backoff: BFD was already Up while BGP was
+still Idle. Require both next hops and both NSIDs before another drain.
+VM pause simulates loss of all guest processing. These samples do not
+establish physical router performance or a production timer recommendation.
+
 ## Node status checks
 
 Configure [node reporting](../../docs/api.md#node-inventory-opt-in) with a

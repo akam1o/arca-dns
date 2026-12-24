@@ -1,10 +1,13 @@
 #!/bin/bash
 # Temporary overlay for the disposable three-guest lab. Run as root.
 set -euo pipefail
+pod=false
 case $(hostname -s) in
   arca-dns-lab-deb) id=1; conf=/etc/bird/bird.conf ;;
   arca-dns-lab-rpm) id=2; conf=/etc/bird.conf ;;
-  arca-dns-lab-ctrl) id=0 ;;
+  arca-dns-lab-ctrl|arca-clean-ctrl) id=0 ;;
+  arca-clean-deb) id=1; conf=/etc/bird/bird.conf; pod=true ;;
+  arca-clean-edge) id=2; conf=/etc/bird/bird.conf; pod=true ;;
   *) exit 1 ;;
 esac
 test "$(id -u)" = 0
@@ -12,6 +15,26 @@ dir=/run/arca-ecmp
 edge() { ip netns exec arca-edge "$@"; }
 client() { ip netns exec arca-client "$@"; }
 vip=192.0.2.53
+# Use matching timers on both ends. Enable BFD only on the test links.
+timers='hold time 9; keepalive time 3; graceful restart off;'
+case ${ECMP_BFD:-off} in
+  on) timers+=' bfd on;' ;;
+  off) ;;
+  *) echo "ECMP_BFD must be on or off" >&2; exit 1 ;;
+esac
+add_bfd() {
+  if [[ ${ECMP_BFD:-off} == on ]]; then
+    echo 'protocol bfd lab_bfd { interface "arca*" { interval 200 ms; multiplier 3; }; }' >>"$1"
+  fi
+}
+require_stopped_pod() {
+  if $pod; then
+    if systemctl is-active --quiet arca-dns-agent || pgrep -x arca-dns-agent >/dev/null; then
+      echo "Stop the agent before changing host sockets" >&2
+      exit 1
+    fi
+  fi
+}
 query() {
   local ans
   ans=$(client dig +tries=1 +time=1 +nsid +norecurse "$1" "@$vip" www.lab.test. A) || return 1
@@ -63,6 +86,7 @@ protocol kernel {
   ipv4 { import none; export where source = RTS_BGP && net = 192.0.2.53/32; };
 }
 EOF
+    add_bfd "$dir/bird.conf"
     shift
     for n in 1 2; do
       # The UDP socket stays in the guest; plaintext lives only in arca-edge.
@@ -76,6 +100,7 @@ EOF
 protocol bgp site$n {
   local 198.18.$n.1 port 1179 as 64513;
   neighbor 198.18.$n.2 port 1179 as 64511;
+  $timers
   strict bind on;
   connect retry time 1;
   connect delay time 1;
@@ -89,6 +114,7 @@ EOF
   site)
     test "$id" != 0
     test "$#" = 2
+    require_stopped_pod
     nft -f - <<EOF
 create table ip arca_ecmp
 add chain ip arca_ecmp ingress { type filter hook input priority -100; policy accept; }
@@ -106,10 +132,12 @@ EOF
     sed -i "/^server:/a\\  ip-address: $vip@53\\n  nsid: ascii_site$id" /etc/nsd/arca-ecmp.conf
     nsd-checkconf /etc/nsd/arca-ecmp.conf
     install -m 0640 -g bird "$conf" /etc/bird/arca-ecmp.conf
+    add_bfd /etc/bird/arca-ecmp.conf
     cat >>/etc/bird/arca-ecmp.conf <<EOF
 protocol bgp edge {
   local 198.18.$id.2 port 1179 as 64511;
   neighbor 198.18.$id.1 port 1179 as 64513;
+  $timers
   strict bind on;
   connect retry time 1;
   connect delay time 1;
@@ -126,7 +154,7 @@ EOF
     done
     systemctl daemon-reload
     systemctl restart nsd bird arca-lab-receiver
-    systemctl restart arca-dns-agent
+    if ! $pod; then systemctl restart arca-dns-agent; fi
     ;;
   check)
     test "$id" = 0
@@ -181,10 +209,11 @@ EOF
         if ip link show "$iface" &>/dev/null; then ip link del "$iface"; fi
       done
     else
+      require_stopped_pod
       rm -f /run/systemd/system/{nsd,bird}.service.d/arca-ecmp.conf
       systemctl daemon-reload
       systemctl restart nsd bird arca-lab-receiver
-      systemctl restart arca-dns-agent
+      if ! $pod; then systemctl restart arca-dns-agent; fi
       if ip link show "arca$id" &>/dev/null; then ip link del "arca$id"; fi
       if nft list table ip arca_ecmp &>/dev/null; then nft delete table ip arca_ecmp; fi
       rm -f /etc/{nsd,bird}/arca-ecmp.conf
