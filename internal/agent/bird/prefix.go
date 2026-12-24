@@ -63,8 +63,7 @@ func (p *PrefixLoop) LastCycle() time.Time {
 }
 
 func NewPrefixLoop(ctx context.Context, client Client, cfg config.BIRDConfig, eligible func(time.Time) map[string]bool, logger *zap.Logger) (*PrefixLoop, error) {
-	p := &PrefixLoop{eligible: eligible}
-	for _, policy := range cfg.PrefixPolicies {
+	return NewManagedPrefixLoop(ctx, cfg.PrefixPolicies, cfg.StateMachine, eligible, logger, func(policy config.BIRDPrefixPolicy) (RouteControl, error) {
 		manager, err := NewRouteManager(client, []string{policy.Protocol})
 		if err != nil {
 			return nil, err
@@ -77,8 +76,19 @@ func NewPrefixLoop(ctx context.Context, client Client, cfg config.BIRDConfig, el
 		if !staticProtocol(status, policy.Protocol) {
 			return nil, fmt.Errorf("bird protocol %s must be Static: %s", policy.Protocol, status)
 		}
-		log := logger.With(zap.String("prefix", policy.Prefix), zap.String("protocol", policy.Protocol))
-		sm := NewStateMachine(StateMachineConfig(cfg.StateMachine), log)
+		return manager, nil
+	})
+}
+
+func NewManagedPrefixLoop(ctx context.Context, policies []config.BIRDPrefixPolicy, thresholds config.BIRDStateMachineConfig, eligible func(time.Time) map[string]bool, logger *zap.Logger, makeRoute func(config.BIRDPrefixPolicy) (RouteControl, error)) (*PrefixLoop, error) {
+	p := &PrefixLoop{eligible: eligible}
+	for _, policy := range policies {
+		manager, err := makeRoute(policy)
+		if err != nil {
+			return nil, err
+		}
+		log := logger.With(zap.String("prefix", policy.Prefix))
+		sm := NewStateMachine(StateMachineConfig(thresholds), log)
 		p.routes = append(p.routes, prefixRoute{policy, NewControlLoop(sm, manager, log)})
 	}
 	// A previous agent may have exited without disabling its routes.
@@ -153,6 +163,17 @@ func (p *PrefixLoop) Announcements() map[string]bool {
 		result[route.policy.Prefix] = route.loop.routeManager.IsAnnounced()
 	}
 	return result
+}
+
+// Unconfirmed prevents a stale cached announcement from passing a rollout
+// check after a failed FRR command.
+func (p *PrefixLoop) Unconfirmed() bool {
+	for _, route := range p.routes {
+		if r, ok := route.loop.routeManager.(interface{ Unconfirmed() bool }); ok && r.Unconfirmed() {
+			return true
+		}
+	}
+	return false
 }
 
 func (p *PrefixLoop) IsAnnounced() bool {

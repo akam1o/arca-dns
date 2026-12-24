@@ -3,7 +3,7 @@
 [日本語](README.ja.md)
 
 Run one agent per dedicated Linux edge node. Host NSD owns UDP/TCP 53;
-host BIRD owns peering. The Pod uses host networking for local DNS probes
+host FRR owns peering. The Pod uses host networking for local DNS probes
 and loopback metrics. Keep port 9090 free. No Service, RBAC, cluster DNS or
 API token is needed for synchronization or queries. Scheduling and replacing
 Pods still requires Kubernetes. Use a trusted namespace permitting hostNetwork
@@ -16,10 +16,12 @@ Both control sockets grant administrative access even on read-only mounts.
    node ID, API key, site, trusted signature keys and bounded offline policy.
    Initialize assignments and maintenance on the controller if enabled.
    Use HTTPS or a secured local tunnel. Enable NSD, DNS health checks,
-   signature verification, metrics on `127.0.0.1:9090` and BIRD prefix policies.
-   Disable Unbound, dnstap and BIRD config generation. Configure dedicated
-   Static protocols disabled on boot, explicit export filters and required
-   zones. See the [lab](../../lab/configure-vm.sh) for loopback examples.
+   signature verification, metrics on `127.0.0.1:9090` and routing prefix policies.
+   Disable Unbound and dnstap. Prepare FRR filters and local routes as in the
+   [upgrade notes](../../../README.md#upgrading-to-090). For BIRD use
+   `kubectl kustomize ../agent-bird` and disabled-at-boot Static protocols.
+   For guarded BIRD deployments apply the same socket patch to the guarded
+   or watchdog overlay before deployment.
 2. Stop and disable any systemd agent before transferring ownership. Back up
    state. Place the completed YAML at `/etc/arca-edge/agent.yaml` (root:65532,
    0640, parent root-only). Set `nsd.zone_config_path` to
@@ -29,8 +31,8 @@ Both control sockets grant administrative access even on read-only mounts.
    existing agent files. Preserve the managed include, checkpoint, hidden
    files and policy. Create an empty include only on a fresh install.
    NSD must read the zones at the same path and traverse parent directories.
-3. Start NSD with local control at `/run/nsd/nsd.ctl`, BIRD at
-   `/run/bird/bird.ctl`. Replace `supplementalGroups` with the socket GIDs
+3. Start NSD with local control at `/run/nsd/nsd.ctl`, FRR at
+   `/run/frr/bgpd.vty` (BIRD: `/run/bird/bird.ctl`). Replace `supplementalGroups` with the socket GIDs
    (`stat -c %g`); use homogeneous nodes or disjoint selectors per GID pair.
    Restrict directory contents to these daemons. Verify host security policy
    allows access. The agent runs without capabilities, with a read-only root.
@@ -58,8 +60,8 @@ Check another site is serving. For a planned drain, request maintenance
 and verify withdrawal at the peer. SIGTERM initiates route withdrawal;
 allow time for all protocols (up to 10s each plus shutdown overhead;
 increase the 60s grace if necessary). Force deletion, SIGKILL or socket
-failure can leave host BIRD advertising. Fence the node or disable its
-Static protocols and verify withdrawal before proceeding. The optional
+failure can leave the host advertising. Fence the node or withdraw its
+routes and verify withdrawal before proceeding. The optional
 [host guard](../../route-guard/README.md) handles process death, including SIGKILL.
 For a stalled agent that still holds the lock, add the
 [route loop watchdog](../../route-guard/README.md#optional-route-loop-watchdog).
@@ -68,7 +70,7 @@ clears old announcements and checks local health and required zones.
 Release maintenance when healthy. Check `/ready`, `/status`, signed SOA,
 UDP/TCP answers and peer receipt before touching the next node. Offline
 recovery can serve while `/ready` returns 503; never use it as liveness.
-If a daemon recreates its runtime directory, replace the Pod to remount it.
+Replace the Pod whenever bgpd recreates its socket or a mounted directory changes.
 New nodes need their own config and initial sync. State stays on its node.
 
 ## Planned handoff between nodes

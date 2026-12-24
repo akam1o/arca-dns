@@ -45,7 +45,7 @@ health:
   # DNS check targets (host:port)
   nsd_server: "127.0.0.1:5353"
   unbound_server: "127.0.0.1:53"
-  # BIRD route control requires this to point at an A record served by this node.
+  # Route control requires this to point at an A record served by this node.
   test_zone: "example.com."
   test_record: "www"
 
@@ -71,6 +71,24 @@ unbound:
     nsd_port: 5353
   reload_timeout: "10s"
 
+# Routing is opt-in. For FRR, configure peers and export filters in bgpd,
+# leave managed network statements absent at boot, and set a positive
+# sync.max_offline_duration before enabling.
+routing:
+  backend: frr
+  enabled: false
+  local_as: 65001
+  socket_path: /run/frr/bgpd.vty
+  command_timeout: 5s
+  prefix_policies:
+    - prefix: 192.0.2.53/32
+      required_zones: ["example.com."]
+  state_machine:
+    failure_threshold: 3
+    recovery_threshold: 3
+    min_state_duration: 30s
+
+# Legacy: replace the entire routing block with {backend: bird} and enable below.
 bird:
   enabled: false
   socket_path: "/var/run/bird/bird.ctl"

@@ -1626,6 +1626,45 @@ func TestValidateControllerConfig_InvalidNSEC3SaltLength(t *testing.T) {
 	assert.Contains(t, err.Error(), "nsec3_salt_length")
 }
 
+func TestRoutingBackendSelection(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "agent.yaml")
+	load := func(body string) (*AgentConfig, error) {
+		base := "sync:\n  max_offline_duration: 1h\n  controller_signature_key: " + validYAMLArtifactSignatureKey + "\nhealth:\n  test_record: www.example.com.\n"
+		require.NoError(t, os.WriteFile(path, []byte(base+body), 0600))
+		return LoadAgentConfig(path)
+	}
+	cfg, err := load("")
+	require.NoError(t, err)
+	require.Equal(t, "frr", cfg.Routing.Backend)
+	require.False(t, cfg.RoutingEnabled())
+	for _, body := range []string{"bird: {enabled: true}", "routing: {backend: bird, enabled: true}"} {
+		cfg, err = load(body)
+		require.NoError(t, err)
+		require.True(t, cfg.BIRD.Enabled)
+		require.Equal(t, "bird", cfg.Routing.Backend)
+	}
+	const frrConfig = `routing:
+  enabled: true
+  local_as: 64511
+  prefix_policies:
+    - prefix: 192.0.2.53/32
+      required_zones: [EXAMPLE.com]
+`
+	cfg, err = load(frrConfig)
+	require.NoError(t, err)
+	require.Equal(t, "/run/frr/bgpd.vty", cfg.Routing.SocketPath)
+	require.Equal(t, []string{"example.com."}, cfg.PrefixPolicies()[0].RequiredZones)
+	for _, body := range []string{
+		"routing: {backend: other}", "routing: {backend: frr}\nbird: {enabled: true}",
+		frrConfig + "bird: {enabled: true}", frrConfig + "  socket_path: /run/bird/bird.ctl",
+		strings.ReplaceAll(frrConfig, "64511", "0"), strings.ReplaceAll(frrConfig, "/32", "/24"),
+		strings.ReplaceAll(frrConfig, "[EXAMPLE.com]", "[]"),
+	} {
+		_, err = load(body)
+		require.Error(t, err, body)
+	}
+}
+
 func TestLoadAgentConfig_Defaults(t *testing.T) {
 	t.Setenv("ARCA_DNS_SYNC_CONTROLLER_PUBLIC_KEY", validTestArtifactSignatureKey)
 

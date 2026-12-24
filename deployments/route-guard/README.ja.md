@@ -2,11 +2,11 @@
 
 [英語版・インストールコマンド](README.md)
 
-Linux ホストで BIRD のプレフィックス別制御を使う場合、Agent が SIGKILL で
+Linux ホストで FRR または BIRD のプレフィックス別制御を使う場合、Agent が SIGKILL で
 終了した際に残る広告をホスト側で撤回できます。`daemon --route-lock` が
 排他ロックを保持し、プロセス終了時にカーネルが解放します。ホストの systemd は
-前回の確認終了から 2 秒後に `guard-routes` を実行します。ロック中は BIRD に
-接続せず、取得できれば保持したまま指定された Static プロトコルだけを無効化します。
+前回の確認終了から 2 秒後に `guard-routes` を実行します。ロック中はデーモンに
+接続せず、取得できれば保持したまま指定された経路だけを撤回します。
 再起動した Agent はロックを最大 5 秒待ち、取得できなければ起動に失敗します。
 再広告は Agent が正常性を確認した後に行います。
 
@@ -15,10 +15,12 @@ Linux ホストで BIRD のプレフィックス別制御を使う場合、Agent
 1. 他拠点の DNS 応答を確認し、対象ノードの広告を撤回して旧 Agent を停止します。
    ホストの `/usr/bin/arca-dns-agent` と Pod の両方に対応版を用意します。
 2. [導入コマンド](README.md#install-on-one-drained-node-at-a-time)に従い、
-   `/etc/arca-dns-route.lock`（root:bird、0440）を初回だけ作成します。
+   `/etc/arca-dns-route.lock`（root:frrvty、0440）を初回だけ作成します。
    ホストと Pod は同じローカルファイルを使います。稼働中は置換・削除を禁止し、
    ロックへのアクセスを信頼できるプロセスに限定します。
-3. `/etc/arca-route-guard.conf` の `PROTOCOLS` に `bird.prefix_policies` の
+3. `/etc/arca-route-guard.conf` に `ROUTE_ARGS="--backend frr --local-as 65001 192.0.2.53/32"`
+   の形式で実際の AS と全対象経路を指定します。BIRD の場合はロックのグループと
+   ユニットの `SupplementaryGroups` を `bird` に変更し、代わりに `PROTOCOLS` に `bird.prefix_policies` の
    専用 Static 名をすべて空白区切りで指定します。例の `lab_dns` は試験用です。
    すべて起動時無効とし、他用途と共用しないでください。標準ソケットは
    `/run/bird/bird.ctl` です。監視側に Agent の認証情報は不要です。

@@ -8,6 +8,17 @@
 
 arca-dns は、BGP Anycast + ECMP とコントロール/データプレーン分離アーキテクチャを採用した、高可用・スケーラブルな権威 DNS システムです。
 
+## 0.9.0 への更新時の注意点
+
+新規導入の既定は FRRouting（FRR）です。経路制御は明示的に有効化します。
+既存の `bird.enabled: true` は引き続き BIRD を選択します。BIRD は非推奨で、将来廃止予定です。
+移行時は 1 台ずつメンテナンスにし、対向での撤回を確認して旧 Agent と BIRD を停止します。
+FRR にピア、明示的な広告フィルター、各 VIP に一致するローカル経路を用意してください。
+`bird` を下記の `routing` に置き換え、[ホスト監視](deployments/route-guard/README.ja.md)と
+[Pod マウント](deployments/kubernetes/agent/README.ja.md)も変更します。再起動後、DNS と
+対向での経路受信を確認してから次に進みます。Agent はデフォルト VRF の専用 `network` 文を
+実行時に操作します。起動設定に記述せず、広告中の running-config を保存しないでください。
+
 ## 概要
 
 arca-dns は、大規模な DNS デプロイメント向けに以下の機能を提供します。
@@ -29,8 +40,8 @@ arca-dns は、大規模な DNS デプロイメント向けに以下の機能を
 
 ### データプレーン: `arca-dns-agent`
 - コントローラからのゾーン同期
-- プラグインインターフェイスによる DNS サーバーオーケストレーション（NSD / Unbound / BIRD）
-- ヘルスチェック付き BIRD による BGP ルート制御
+- プラグインインターフェイスによる DNS サーバーオーケストレーション（NSD / Unbound）
+- FRR または BIRD によるヘルスチェック付き BGP 経路制御
 - DNSTap ロギングと Prometheus メトリクス
 - 自動フェイルオーバーと復旧
 
@@ -76,10 +87,10 @@ arca-dns は、大規模な DNS デプロイメント向けに以下の機能を
 
 ### データプレーン（Agent）
 
-エージェントはホスト上の NSD/Unbound/BIRD を制御する設計で、通常はエッジノード/VM 上にデプロイします（Kubernetes ではありません）。
+エージェントは systemd または Kubernetes DaemonSet からホストの DNS と経路制御デーモンを操作します。
 
 **DEB/RPM パッケージ（推奨）**:
-1. ランタイム依存をインストール: NSD / Unbound / BIRD（Debian/Ubuntu は bird2）。
+1. NSD、Unbound と FRR（`frr`、`bgpd` を有効化）または BIRD（Debian/Ubuntu は `bird2`）を導入します。
 2. `arca-dns` パッケージ（agent + controller バイナリ同梱）をインストール。
 3. `/etc/arca-dns/agent.yaml` を設定（`configs/agent.example.yaml` をベースにする）。
 4. サービス起動: `systemctl enable --now arca-dns-agent`
@@ -178,6 +189,7 @@ controller:
   max_response_bytes: 67108864
 
 sync:
+  max_offline_duration: "1h"
   sync_interval: "30s"
   verify_signatures: true
   # 共有 HMAC secret。api.artifact_signature_key と一致させてください。
@@ -194,13 +206,14 @@ unbound:
   config_path: "/etc/unbound/unbound.conf"
   edns_buffer_size: 1232  # ECMP によるフラグメントを抑制
 
-bird:
+routing:
+  backend: frr
   enabled: true
-  socket_path: "/var/run/bird/bird.ctl"
-  protocols:
-    - name: "anycast_1"
-      neighbor_address: "10.0.0.1"
-      neighbor_asn: 64512
+  local_as: 65001
+  socket_path: /run/frr/bgpd.vty
+  prefix_policies:
+    - prefix: 192.0.2.53/32
+      required_zones: ["example.com."]
 
 dnstap:
   enabled: false
@@ -234,7 +247,7 @@ controller の起動:
 ./bin/arca-dns-controller serve --config configs/controller.example.yaml
 ```
 
-agent の起動（設定で有効化する場合、ホストに NSD/Unbound/BIRD のインストールが必要です）:
+Agent の起動（有効化した DNS・経路制御デーモンをホストに導入してください）:
 ```bash
 ./bin/arca-dns-agent daemon --config configs/agent.example.yaml
 ```

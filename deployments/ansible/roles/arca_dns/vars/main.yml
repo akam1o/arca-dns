@@ -1,4 +1,5 @@
 ---
+arca_router_package: "{{ 'frr' if arca_routing_backend == 'frr' else ('bird2' if arca_extension == 'deb' else 'bird') }}"
 arca_unit: "arca-dns-{{ arca_component }}"
 arca_destination: "/etc/arca-dns/{{ arca_component }}.yaml"
 arca_cache: /var/cache/arca-dns-deploy

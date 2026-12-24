@@ -22,6 +22,7 @@ import (
 
 	"github.com/akam1o/arca-dns/internal/agent/bird"
 	"github.com/akam1o/arca-dns/internal/agent/dnstap"
+	"github.com/akam1o/arca-dns/internal/agent/frr"
 	"github.com/akam1o/arca-dns/internal/agent/health"
 	"github.com/akam1o/arca-dns/internal/agent/nsd"
 	"github.com/akam1o/arca-dns/internal/agent/plugin"
@@ -56,7 +57,7 @@ func main() {
 		Use:   "arca-dns-agent",
 		Short: "arca-dns Agent - Data plane agent for BGP Anycast DNS",
 		Long: `arca-dns-agent is the data plane component that syncs zones from the controller,
-manages NSD/Unbound, controls BGP routes via BIRD, and provides observability.`,
+manages NSD/Unbound, controls BGP routes via FRR or BIRD, and provides observability.`,
 		Version: fmt.Sprintf("%s (commit: %s, built: %s)", version, commit, date),
 	}
 
@@ -226,8 +227,8 @@ func runDaemon(cmd *cobra.Command, args []string) error {
 		if err != nil {
 			return err
 		}
-		if !cfg.BIRD.Enabled || len(cfg.BIRD.PrefixPolicies) == 0 {
-			return errors.New("--route-lock requires BIRD prefix policies")
+		if !cfg.RoutingEnabled() || len(cfg.PrefixPolicies()) == 0 {
+			return errors.New("--route-lock requires routing prefix policies")
 		}
 		lock, err := acquireRouteLock(path, 5*time.Second)
 		if err != nil {
@@ -250,7 +251,18 @@ func runDaemon(cmd *cobra.Command, args []string) error {
 		}
 	}
 
-	if cfg.BIRD.Enabled && len(cfg.BIRD.PrefixPolicies) > 0 {
+	if cfg.Routing.Enabled && cfg.Routing.Backend == "frr" {
+		r := cfg.Routing
+		loop, err := bird.NewManagedPrefixLoop(context.Background(), r.PrefixPolicies, r.StateMachine, syncer.EligibleZones, logger,
+			func(p config.BIRDPrefixPolicy) (bird.RouteControl, error) {
+				return frr.NewRoute(r.SocketPath, r.LocalAS, p.Prefix, r.CommandTimeout)
+			})
+		if err != nil {
+			return fmt.Errorf("initialize FRR prefix policies: %w", err)
+		}
+		controlLoop, routeCtrl = loop, loop
+		healthEngine = health.NewEngine(checker, health.EngineConfig{FailureThreshold: 1, RecoveryThreshold: 1}, logger)
+	} else if cfg.BIRD.Enabled && len(cfg.BIRD.PrefixPolicies) > 0 {
 		prefixLoop, err := bird.NewPrefixLoop(context.Background(), birdClient, cfg.BIRD, syncer.EligibleZones, logger)
 		if err != nil {
 			return fmt.Errorf("initialize BIRD prefix policies: %w", err)
@@ -434,7 +446,7 @@ func runDaemon(cmd *cobra.Command, args []string) error {
 	healthCheckChan := make(chan health.HealthStatus, 10)
 	healthStatusChan := make(chan health.HealthStatus, 10)
 	var healthEngineStatusChan chan health.HealthStatus
-	if cfg.BIRD.Enabled && healthEngine != nil && controlLoop != nil {
+	if healthEngine != nil && controlLoop != nil {
 		healthEngineStatusChan = make(chan health.HealthStatus, 10)
 	}
 
@@ -469,7 +481,7 @@ func runDaemon(cmd *cobra.Command, args []string) error {
 					return
 				}
 				if healthEngineStatusChan != nil {
-					if len(cfg.BIRD.PrefixPolicies) > 0 {
+					if len(cfg.PrefixPolicies()) > 0 {
 						status = prefixDNSStatus(status)
 					}
 					if !sendHealthStatus(ctx, healthEngineStatusChan, status) {
@@ -480,8 +492,8 @@ func runDaemon(cmd *cobra.Command, args []string) error {
 		}
 	}()
 
-	// Start BIRD BGP control loop (M5)
-	if cfg.BIRD.Enabled && healthEngine != nil && controlLoop != nil {
+	// Start the selected BGP control loop.
+	if healthEngine != nil && controlLoop != nil {
 		healthSignalChan := make(chan bird.HealthSignal, 10)
 
 		// Start health engine
@@ -909,6 +921,7 @@ func newStatusRouter(cfg *config.AgentConfig, syncer *zonesync.Syncer, checker *
 			"dns_healthy":        healthStatus.DNSHealthy,
 			"health_checks":      len(healthStatus.Checks),
 			"last_health_check":  healthStatus.LastCheck,
+			"routing_backend":    cfg.Routing.Backend,
 			"bird_config": gin.H{
 				"enabled":      birdConfigStatus.Enabled,
 				"status":       birdConfigStatus.Status,
@@ -1067,10 +1080,10 @@ func newStatusRouter(cfg *config.AgentConfig, syncer *zonesync.Syncer, checker *
 			sb.WriteString("# TYPE arca_dns_agent_bgp_routes_announced gauge\n")
 			sb.WriteString(fmt.Sprintf("arca_dns_agent_bgp_routes_announced %d\n", boolToInt(routeCtrl.IsAnnounced())))
 			if prefixes, ok := routeCtrl.(*bird.PrefixLoop); ok {
-				sb.WriteString("# HELP arca_dns_agent_bgp_prefix_announced Static protocol enabled by prefix.\n")
+				sb.WriteString("# HELP arca_dns_agent_bgp_prefix_announced Local route enabled by prefix.\n")
 				sb.WriteString("# TYPE arca_dns_agent_bgp_prefix_announced gauge\n")
 				announced := prefixes.Announcements()
-				for _, policy := range cfg.BIRD.PrefixPolicies {
+				for _, policy := range cfg.PrefixPolicies() {
 					fmt.Fprintf(&sb, "arca_dns_agent_bgp_prefix_announced{prefix=%q} %d\n", policy.Prefix, boolToInt(announced[policy.Prefix]))
 				}
 			}
@@ -1173,6 +1186,9 @@ func statusAuthTokenMatches(authHeader string, expected string) bool {
 }
 
 func bgpControlStatus(cfg *config.AgentConfig, routeCtrl routeStatus, birdConfigStatus birdConfigRuntimeStatus) string {
+	if p, ok := routeCtrl.(*bird.PrefixLoop); ok && p.Unconfirmed() {
+		return bgpControlStatusUnknown
+	}
 	if routeCtrl != nil {
 		return bgpControlStatusActive
 	}

@@ -8,18 +8,27 @@ import (
 	"go.uber.org/zap"
 )
 
+// RouteControl is shared by the FRR network and BIRD protocol drivers.
+type RouteControl interface {
+	AnnounceRoutesChanged(context.Context) (bool, error)
+	WithdrawRoutesChanged(context.Context) (bool, error)
+	ForceWithdrawRoutes(context.Context) error
+	IsAnnounced() bool
+	LastChangeTime() time.Time
+}
+
 // ControlLoop manages the BGP control loop, connecting health checks to route management.
 type ControlLoop struct {
 	maintenance  *Maintenance
 	stateMachine *StateMachine
-	routeManager *RouteManager
+	routeManager RouteControl
 	logger       *zap.Logger
 }
 
 // NewControlLoop creates a new control loop.
 func NewControlLoop(
 	stateMachine *StateMachine,
-	routeManager *RouteManager,
+	routeManager RouteControl,
 	logger *zap.Logger,
 ) *ControlLoop {
 	return &ControlLoop{

@@ -8,6 +8,19 @@ English | [日本語](README.ja.md)
 
 arca-dns is a high-availability, scalable authoritative DNS system with BGP Anycast + ECMP and a split control/data plane architecture.
 
+## Upgrading to 0.9.0
+
+FRRouting (FRR) is the default for new deployments. Routing remains opt-in.
+Existing `bird.enabled: true` configurations continue to select BIRD, which
+is deprecated and planned for removal. To migrate, drain one node at a time,
+verify withdrawal at the peer, stop the old agent and BIRD, and configure
+FRR peers, explicit export filters and a matching local route for each VIP.
+Remove `bird`, set `routing` as below and update the [host guard](deployments/route-guard/README.md)
+and [Pod mounts](deployments/kubernetes/agent/README.md) before restarting.
+Verify DNS and peer receipt before proceeding. FRR control uses the default
+VRF and dedicated runtime `network` statements. Never persist these statements
+in startup config or save running config while advertising.
+
 ## Overview
 
 arca-dns is designed for large-scale DNS deployments with the following features:
@@ -29,8 +42,8 @@ arca-dns is designed for large-scale DNS deployments with the following features
 
 ### Data Plane: `arca-dns-agent`
 - Zone synchronization from controller
-- DNS server orchestration via plugin interfaces (NSD, Unbound, BIRD)
-- BIRD BGP route control with health checking
+- DNS server orchestration via plugin interfaces (NSD, Unbound)
+- Health-based BGP route control via FRR or BIRD
 - DNSTap logging and Prometheus metrics
 - Automatic failover and recovery
 
@@ -76,10 +89,10 @@ The controller is a standard HTTP API service; TLS is typically terminated by an
 
 ### Data Plane (Agent)
 
-The agent is designed to control NSD/Unbound/BIRD on the host and is typically deployed on edge nodes/VMs (not Kubernetes).
+The agent controls host DNS and routing daemons from systemd or a Kubernetes DaemonSet.
 
 **DEB/RPM packages (recommended)**:
-1. Install runtime deps: NSD, Unbound, BIRD (bird2 on Debian/Ubuntu).
+1. Install NSD, Unbound and FRR (`frr`, enable `bgpd`), or BIRD (`bird2` on Debian/Ubuntu).
 2. Install `arca-dns` package (agent + controller binaries).
 3. Configure `/etc/arca-dns/agent.yaml` (based on `configs/agent.example.yaml`).
 4. Start service: `systemctl enable --now arca-dns-agent`
@@ -182,6 +195,7 @@ controller:
   max_response_bytes: 67108864
 
 sync:
+  max_offline_duration: "1h"
   sync_interval: "30s"
   verify_signatures: true
   controller_signature_keys:
@@ -198,13 +212,14 @@ unbound:
   config_path: "/etc/unbound/unbound.conf"
   edns_buffer_size: 1232  # ECMP fragment prevention
 
-bird:
+routing:
+  backend: frr
   enabled: true
-  socket_path: "/var/run/bird/bird.ctl"
-  protocols:
-    - name: "anycast_1"
-      neighbor_address: "10.0.0.1"
-      neighbor_asn: 64512
+  local_as: 65001
+  socket_path: /run/frr/bgpd.vty
+  prefix_policies:
+    - prefix: 192.0.2.53/32
+      required_zones: ["example.com."]
 
 dnstap:
   enabled: false
@@ -238,7 +253,7 @@ Run controller:
 ./bin/arca-dns-controller serve --config configs/controller.example.yaml
 ```
 
-Run agent (requires NSD/Unbound/BIRD installed on the host if enabled in config):
+Run agent (install the enabled DNS and routing daemons on the host):
 ```bash
 ./bin/arca-dns-agent daemon --config configs/agent.example.yaml
 ```

@@ -5,6 +5,11 @@ all:
     ansible_user: deploy
     arca_config: "/srv/arca/vault/{{ inventory_hostname }}.yaml"
   children:
+    # Optional delegation target; never add it to arca_agents.
+    # routers:
+    #   hosts:
+    #     border:
+    #       ansible_host: 192.0.2.1
     arca_controllers:
       hosts:
         control:
@@ -17,7 +22,8 @@ all:
       vars:
         # Optional: manage the local daemons only with reviewed host configs.
         # arca_nsd_config: "/srv/arca/vault/{{ inventory_hostname }}-nsd.conf"
-        # arca_bird_config: "/srv/arca/vault/{{ inventory_hostname }}-bird.conf"
+        # arca_routing_backend: frr
+        # arca_frr_config: "/srv/arca/vault/{{ inventory_hostname }}-frr.conf"
         # arca_expected_prefixes: ["192.0.2.53/32"]
         # arca_verify_argv: [/usr/local/sbin/check-remote-peer-and-dns]
         # arca_maintenance: true
@@ -26,6 +32,15 @@ all:
       hosts:
         east:
           ansible_host: 192.0.2.11
+          # Set arca_expected_prefixes above before enabling peer checks.
+          # arca_routing_peers:
+          #   - host: border
+          #     backend: frr
+          #     neighbor: 192.0.2.11
+          # Optional: also set arca_frr_config with both markers (README).
+          # arca_frr_bfd: true
+          # arca_bfd_interval_ms: 200
+          # arca_bfd_multiplier: 3
           arca_package: /srv/arca/packages/arca-dns_linux_amd64.deb
           arca_sha256: REPLACE_WITH_VERIFIED_DEB_SHA256
         west:
