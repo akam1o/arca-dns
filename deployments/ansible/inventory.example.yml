@@ -1,0 +1,34 @@
+---
+# Documentation addresses only. Use absolute paths on the Ansible control host.
+all:
+  vars:
+    ansible_user: deploy
+    arca_config: "/srv/arca/vault/{{ inventory_hostname }}.yaml"
+  children:
+    arca_controllers:
+      hosts:
+        control:
+          ansible_host: 192.0.2.10
+          arca_package: /srv/arca/packages/arca-dns_linux_amd64.deb
+          arca_sha256: REPLACE_WITH_VERIFIED_DEB_SHA256
+          # arca_assignments: true
+          # arca_maintenance: true
+    arca_agents:
+      vars:
+        # Optional: manage the local daemons only with reviewed host configs.
+        # arca_nsd_config: "/srv/arca/vault/{{ inventory_hostname }}-nsd.conf"
+        # arca_bird_config: "/srv/arca/vault/{{ inventory_hostname }}-bird.conf"
+        # arca_expected_prefixes: ["192.0.2.53/32"]
+        # arca_verify_argv: [/usr/local/sbin/check-remote-peer-and-dns]
+        # arca_maintenance: true
+        arca_retries: 40
+        arca_delay: 3
+      hosts:
+        east:
+          ansible_host: 192.0.2.11
+          arca_package: /srv/arca/packages/arca-dns_linux_amd64.deb
+          arca_sha256: REPLACE_WITH_VERIFIED_DEB_SHA256
+        west:
+          ansible_host: 192.0.2.12
+          arca_package: /srv/arca/packages/arca-dns_linux_amd64.rpm
+          arca_sha256: REPLACE_WITH_VERIFIED_RPM_SHA256

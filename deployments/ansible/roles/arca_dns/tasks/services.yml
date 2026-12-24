@@ -1,0 +1,70 @@
+---
+- name: Prepare NSD with an agent-owned zone include
+  when: arca_nsd_config | length > 0
+  block:
+    - name: Allow NSD to traverse its data directory
+      ansible.builtin.file:
+        path: /var/lib/nsd
+        state: directory
+        group: nsd
+        mode: g+rx
+
+    - name: Create the standard NSD zone directory
+      ansible.builtin.file:
+        path: /var/lib/nsd/zones
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+
+    - name: Initialize the include without overwriting agent-managed entries
+      ansible.builtin.copy:
+        dest: /etc/nsd/arca-dns-zones.conf
+        content: ""
+        force: false
+        owner: root
+        group: arca-dns
+        mode: "0644"
+
+    - name: Check and install the NSD configuration
+      ansible.builtin.copy:
+        src: "{{ arca_nsd_config }}"
+        remote_src: "{{ arca_config_remote }}"
+        dest: /etc/nsd/nsd.conf
+        owner: root
+        group: nsd
+        mode: "0640"
+        validate: /usr/sbin/nsd-checkconf %s
+      register: arca_nsd_copy
+      no_log: true
+      diff: false
+
+    - name: Activate NSD
+      ansible.builtin.systemd_service:
+        name: nsd
+        enabled: true
+        state: "{{ 'restarted' if arca_nsd_copy.changed else 'started' }}"
+      register: arca_nsd_unit
+
+- name: Prepare BIRD with operator-supplied routing policy
+  when: arca_bird_config | length > 0
+  block:
+    - name: Check and install the BIRD configuration
+      ansible.builtin.copy:
+        src: "{{ arca_bird_config }}"
+        remote_src: "{{ arca_config_remote }}"
+        dest: "{{ arca_bird_destination }}"
+        owner: root
+        group: bird
+        mode: "0640"
+        validate: /usr/sbin/bird -p -c %s
+      register: arca_bird_copy
+      no_log: true
+      diff: false
+
+    - name: Activate BIRD
+      ansible.builtin.systemd_service:
+        name: bird
+        enabled: true
+        state: "{{ 'restarted' if arca_bird_copy.changed else 'started' }}"
+      register: arca_bird_unit

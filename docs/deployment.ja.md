@@ -18,6 +18,9 @@ arca-dns は control plane と data plane を分けてデプロイします。
 
 ## デプロイ方式の選び方
 
+VM・ベアメタルでは [Ansible ロール](../deployments/ansible/README.ja.md) で
+Controller から順にパッケージを更新し、設定検証と Agent ごとの復帰確認を行えます。
+
 | 方式 | 主な用途 | 備考 |
 | --- | --- | --- |
 | DEB/RPM + systemd | agent、本番 VM/ベアメタル | NSD/Unbound/BIRD をホスト上で制御しやすい |

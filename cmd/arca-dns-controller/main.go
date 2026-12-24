@@ -55,6 +55,15 @@ performs DNSSEC signing, and distributes zone artifacts to agents.`,
 	serveCmd.Flags().StringVar(&configFile, "config", "", "Path to configuration file")
 
 	rootCmd.AddCommand(serveCmd)
+	rootCmd.AddCommand(&cobra.Command{
+		Use:   "check-config FILE",
+		Short: "Validate a controller configuration without starting services",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(_ *cobra.Command, args []string) error {
+			_, err := config.LoadControllerConfig(args[0])
+			return err
+		},
+	})
 	rootCmd.AddCommand(cmd.NewDNSSECCmd())
 	rootCmd.AddCommand(cmd.NewMigrateCmd())
 

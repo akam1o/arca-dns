@@ -1,0 +1,17 @@
+---
+# Supply a local package, trusted digest and complete YAML per host.
+arca_package: ""
+arca_sha256: ""
+arca_config: ""
+arca_config_remote: false
+# Optional complete host configs, managed only on agents when supplied.
+arca_nsd_config: ""
+arca_bird_config: ""
+arca_assignments: false
+arca_maintenance: false
+arca_ready_url: "http://127.0.0.1:{{ '8080' if arca_component == 'controller' else '9090' }}/ready"
+arca_retries: 30
+arca_delay: 3
+arca_verify_argv: []
+arca_expected_prefixes: []
+arca_status_token: ""

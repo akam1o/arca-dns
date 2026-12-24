@@ -18,6 +18,9 @@ Recommended production topology:
 
 ## Deployment Options
 
+Use the [Ansible role](../deployments/ansible/README.md) for controller-first
+package upgrades, validated host configuration and per-agent readiness checks.
+
 | Option | Best for | Notes |
 | --- | --- | --- |
 | DEB/RPM + systemd | agents, production VMs/bare metal | Best fit when the agent controls host NSD/Unbound/BIRD |

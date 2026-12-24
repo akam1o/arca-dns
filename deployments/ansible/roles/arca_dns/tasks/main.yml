@@ -1,0 +1,217 @@
+---
+- name: Require a dedicated systemd host and pinned package
+  ansible.builtin.assert:
+    that:
+      - arca_component in ['agent', 'controller']
+      - ansible_facts.service_mgr == 'systemd'
+      - ansible_facts.os_family in ['Debian', 'RedHat']
+      - groups.get('arca_controllers', []) | length <= 1
+      - groups.get('arca_agents', []) | intersect(groups.get('arca_controllers', [])) | length == 0
+      - arca_package.endswith('.' ~ arca_extension)
+      - arca_sha256 is match('^[a-f0-9]{64}$')
+      - arca_config | length > 0
+      - arca_verify_argv is sequence and arca_verify_argv is not string
+      - arca_expected_prefixes is sequence and arca_expected_prefixes is not string
+      - arca_component == 'agent' or arca_expected_prefixes | length == 0
+      - arca_component == 'agent' or (arca_bird_config == '' and arca_nsd_config == '')
+      - arca_retries | int > 0 and arca_delay | int >= 0
+      - arca_ready_url.endswith('/ready')
+      - arca_status_token == '' or arca_ready_url is match('^https://|^http://(127\.0\.0\.1|localhost|\[::1\])(:[0-9]+)?/')
+
+- name: Protect the deployment cache
+  ansible.builtin.file:
+    path: "{{ arca_cache }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0700"
+
+- name: Stage the package on the target
+  ansible.builtin.copy:
+    src: "{{ arca_package }}"
+    dest: "{{ arca_archive }}"
+    owner: root
+    group: root
+    mode: "0600"
+
+- name: Calculate the digest before invoking the package manager
+  ansible.builtin.stat:
+    path: "{{ arca_archive }}"
+    checksum_algorithm: sha256
+  register: arca_download
+
+- name: Reject unverified packages
+  ansible.builtin.assert:
+    that:
+      - arca_download.stat.isreg
+      - arca_download.stat.checksum == arca_sha256
+
+- name: Identify the verified package before installation
+  ansible.builtin.command:
+    argv: >-
+      {{ ['dpkg-deb', '--show', '--showformat=' ~ arca_deb_format, arca_archive]
+         if arca_extension == 'deb' else ['rpm', '-qp', '--qf', arca_rpm_format, arca_archive] }}
+    expand_argument_vars: false
+  changed_when: false
+  register: arca_candidate
+  failed_when: arca_candidate.rc != 0 or not arca_candidate.stdout.startswith('arca-dns ')
+
+- name: Install the pinned DEB and preserve existing configuration
+  ansible.builtin.apt:
+    deb: "{{ arca_archive }}"
+    dpkg_options: force-confdef,force-confold
+    allow_downgrade: false
+    policy_rc_d: 101
+  when: arca_extension == 'deb'
+  register: arca_deb
+
+- name: Install RPM dependencies from configured trusted repositories
+  ansible.builtin.dnf:
+    name: [nsd, unbound, bird]
+    state: present
+  when: arca_extension == 'rpm'
+
+- name: Install the digest-verified local RPM without external repositories
+  ansible.builtin.dnf:
+    name: "{{ arca_archive }}"
+    state: present
+    disablerepo: "*"
+    disable_gpg_check: true
+    allow_downgrade: false
+  when: arca_extension == 'rpm'
+  register: arca_rpm
+
+- name: Confirm the exact package version and architecture before activation
+  ansible.builtin.command:
+    argv: >-
+      {{ ['dpkg-query', '-W', '-f=' ~ arca_deb_format, 'arca-dns']
+         if arca_extension == 'deb' else ['rpm', '-q', '--qf', arca_rpm_format, 'arca-dns'] }}
+    expand_argument_vars: false
+  changed_when: false
+  register: arca_installed
+  failed_when: arca_installed.rc != 0 or arca_installed.stdout != arca_candidate.stdout
+
+- name: Prepare optional persistent controller stores
+  ansible.builtin.file:
+    path: "/var/lib/arca-dns/{{ item }}"
+    state: directory
+    owner: arca-dns
+    group: arca-dns
+    mode: "0700"
+  loop: "{{ (['assignments'] if arca_assignments else []) + (['maintenance'] if arca_maintenance else []) }}"
+  when: arca_component == 'controller'
+
+- name: Keep agent routing policy separate from controller data
+  ansible.builtin.file:
+    path: /var/lib/arca-agent-maintenance
+    state: directory
+    owner: root
+    group: root
+    mode: "0700"
+  when: arca_component == 'agent' and arca_maintenance
+
+# The agent unit includes this path in ReadWritePaths even though the RPM
+# ships its main BIRD configuration directly under /etc.
+- name: Provide the BIRD include path for the RPM agent sandbox
+  ansible.builtin.file:
+    path: /etc/bird
+    state: directory
+    owner: root
+    group: bird
+    mode: "0750"
+  when: arca_component == 'agent' and arca_extension == 'rpm'
+
+- name: Validate configuration before atomic replacement
+  ansible.builtin.copy:
+    src: "{{ arca_config }}"
+    remote_src: "{{ arca_config_remote }}"
+    dest: "{{ arca_destination }}"
+    owner: root
+    group: arca-dns
+    mode: "0640"
+    validate: "/usr/bin/{{ arca_unit }} check-config %s"
+  no_log: true
+  diff: false
+  register: arca_config_copy
+
+- name: Also check unchanged files against the installed binary
+  ansible.builtin.command:
+    argv: ["/usr/bin/{{ arca_unit }}", check-config, "{{ arca_destination }}"]
+  changed_when: false
+  no_log: true
+
+- name: Configure host DNS and routing when explicitly requested
+  ansible.builtin.import_tasks: services.yml
+  when: arca_component == 'agent' and (arca_nsd_config | length > 0 or arca_bird_config | length > 0)
+
+- name: Read the last successfully started deployment
+  ansible.builtin.stat:
+    path: "{{ arca_cache }}/{{ arca_unit }}.applied"
+    checksum_algorithm: sha256
+  register: arca_applied
+
+- name: Identify the requested package and configuration
+  ansible.builtin.set_fact:
+    arca_fingerprint: "{{ arca_sha256 }}:{{ arca_config_copy.checksum }}"
+  no_log: true
+
+- name: Enable the selected unit and restart only on changes or interrupted deployments
+  ansible.builtin.systemd_service:
+    name: "{{ arca_unit }}"
+    enabled: true
+    daemon_reload: "{{ arca_deb.changed or arca_rpm.changed }}"
+    state: >-
+      {{ 'restarted' if arca_deb.changed or arca_rpm.changed or arca_config_copy.changed
+         or arca_nsd_unit.changed | default(false) or arca_bird_unit.changed | default(false)
+         or arca_applied.stat.checksum | default('') != arca_fingerprint | hash('sha256')
+         else 'started' }}
+
+- name: Require local readiness
+  ansible.builtin.uri:
+    url: "{{ arca_ready_url }}"
+    use_proxy: false
+    follow_redirects: none
+    timeout: 3
+  register: arca_ready
+  until: arca_ready.status == 200 and arca_ready.json.status | default('') == 'ready'
+  retries: "{{ arca_retries }}"
+  delay: "{{ arca_delay }}"
+
+- name: Wait for every expected agent prefix
+  ansible.builtin.uri:
+    url: "{{ arca_ready_url[:-6] }}/status"
+    headers: "{{ {'Authorization': 'Bearer ' ~ arca_status_token} if arca_status_token else {} }}"
+    use_netrc: false
+    use_proxy: false
+    follow_redirects: none
+    timeout: 3
+  register: arca_status
+  no_log: "{{ arca_status_token | length > 0 }}"
+  until: >-
+    arca_status.status == 200 and
+    arca_status.json.bgp_control_status | default('') == 'active' and
+    arca_expected_prefixes | difference(arca_status.json.bgp_prefixes | default({}) |
+    dict2items | selectattr('value', 'equalto', true) | map(attribute='key') | list) | length == 0
+  retries: "{{ arca_retries }}"
+  delay: "{{ arca_delay }}"
+  when: arca_expected_prefixes | length > 0
+
+- name: Require the operator's DNS and peer checks before advancing
+  ansible.builtin.command:
+    argv: "{{ arca_verify_argv }}"
+  register: arca_verify
+  changed_when: false
+  until: arca_verify.rc == 0
+  retries: "{{ arca_retries }}"
+  delay: "{{ arca_delay }}"
+  when: arca_verify_argv | length > 0
+
+- name: Record the verified deployment
+  ansible.builtin.copy:
+    dest: "{{ arca_cache }}/{{ arca_unit }}.applied"
+    content: "{{ arca_fingerprint }}"
+    owner: root
+    group: root
+    mode: "0600"
+  no_log: true
+  diff: false
