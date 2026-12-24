@@ -71,6 +71,12 @@ recovery can serve while `/ready` returns 503; never use it as liveness.
 If a daemon recreates its runtime directory, replace the Pod to remount it.
 New nodes need their own config and initial sync. State stays on its node.
 
+## Planned handoff between nodes
+
+Use the [handoff runbook](handoff.md) to add a fresh node, verify both
+advertisements and drain the source. `check_handoff.py` checks a snapshot of
+controller reports; it never changes labels, policies or routes.
+
 ## Mixed-site test (2026-12-24)
 
 Starting from the [clean lab](../../lab/README.md#clean-ansible-installation),

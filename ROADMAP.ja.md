@@ -100,7 +100,8 @@ IPv4 Anycast・ECMP 転送、片拠点の NSD 障害、同一コードで版番�
 
 [DaemonSet](deployments/kubernetes/agent/README.ja.md) と systemd 拠点を同じ Controller
 で運用し、通信断中の Pod 交換、経路撤回、チェックポイントがない場合の広告抑止を
-単一ノードの K3s で確認しました。
+単一ノードの K3s で確認しました。さらに [K3s 2 ノード間の計画切り替え](deployments/kubernetes/agent/handoff.ja.md)
+と Kubernetes API 停止中のゾーン更新・DNS 応答を検証しました。
 
 - ホスト環境と共通のエージェントと設定を使う DaemonSet の構成例を提供します。
   ホストネットワーク、53番ポートを使用するプロセス、BIRD ソケットへのアクセス、
