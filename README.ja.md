@@ -8,6 +8,29 @@
 
 arca-dns は、BGP Anycast + ECMP とコントロール/データプレーン分離アーキテクチャを採用した、高可用・スケーラブルな権威 DNS システムです。
 
+## 0.10.0 への更新時の注意点
+
+経路制御の設定は変わりません。controller と agent を通常の手順で更新してください。
+
+- Kubernetes のエッジ Agent は `/run/frr/bgpd.vty` 単体ではなく `/run/frr`
+  ディレクトリをマウントし、FRR の VTY グループ GID を `supplementalGroups`
+  に追加します。`bgpd` が VTY ソケットを再作成しても再接続でき、新しい
+  デーモン・ピアメトリクスのために `bgpd.vty`・`bfdd.vty`・`zebra.vty` を
+  読めるようになります。`/run/frr` 内の他のファイルは Agent アカウントから
+  読めないようにしてください。
+- systemd Agent はメトリクス取得のため `routing.socket_path` と同じディレクトリの
+  FRR VTY ソケットを参照します。公開 Prometheus ルールを使う場合は、Agent が
+  `/run/frr` を辿り `bgpd.vty`・`bfdd.vty`・`zebra.vty` にアクセスできるように
+  してください。
+- BIRD Agent は BIRD 再起動後に管理対象の static protocol を復元するようになりました。
+  設定変更は不要です。
+- 任意の監視資産を
+  [`deployments/monitoring`](deployments/monitoring/README.ja.md) に追加しました。
+  Prometheus ルール、Grafana ダッシュボード、スクレイプ例があります。
+- 経路状態を確認できない間、`/status` は `bgp_control_status: "unknown"` と
+  `bgp_announced: null` を返し、`arca_dns_agent_bgp_routes_announced` は `-1` に
+  なります。
+
 ## 0.9.0 への更新時の注意点
 
 新規導入の既定は FRRouting（FRR）です。経路制御は明示的に有効化します。

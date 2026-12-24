@@ -8,54 +8,40 @@ Each site initiates outbound HTTPS connections for synchronization. Local DNS
 checks and verified data determine whether the site can continue advertising
 routes during a controller outage.
 
-## Shipped in [v0.9.0](https://github.com/akam1o/arca-dns/releases/tag/v0.9.0)
+## Shipped in [v0.10.0](https://github.com/akam1o/arca-dns/releases/tag/v0.10.0)
 
-- **Routing:** FRRouting (FRR) is the default backend. Routing remains opt-in.
-  Existing `bird.enabled: true` configurations retain BIRD. See the
-  [upgrade notes](README.md#upgrading-to-090).
-- **Offline operation:** agents can restore verified zones after a restart,
-  roll back failed updates and control each prefix according to its required
-  zones. `sync.max_offline_duration` bounds offline advertising. DNSSEC
-  signature expiry can shorten that window.
-- **Site management:** the [controller API](docs/api.md) supports node reports,
-  maintenance, signed site assignments and record rollouts to a canary site
-  with manual promotion or rollback.
-- **Deployment:** the [Ansible role](deployments/ansible/README.md) supports
-  rolling DEB/RPM upgrades, optional BFD and receiving-router checks.
-  The [DaemonSet](deployments/kubernetes/agent/README.md) runs the agent
-  alongside host DNS and routing daemons. A [host guard](deployments/route-guard/README.md)
-  and watchdogs cover agent crashes and hangs.
+- **Routing reliability:** FRR daemons (`bgpd`, `bfdd`, `zebra`) can be
+  restarted independently on systemd and K3s. The Kubernetes agent mounts
+  `/run/frr` as a directory, reconnects after VTY socket replacement without
+  Pod replacement and restores its managed routes. BIRD agents also restore
+  managed static protocols after a BIRD restart. See the
+  [upgrade notes](README.md#upgrading-to-0100).
+- **Dual-stack Anycast:** IPv4 and IPv6 VIPs work over UDP and TCP through an
+  ECMP router. Per-prefix policies withdraw each address family separately;
+  loss and convergence were measured with and without BFD.
+- **Observability:** the agent reports offline deadline, per-zone SOA serial
+  and FRR daemon/BGP/BFD metrics. `deployments/monitoring/` publishes
+  Prometheus rules, a Grafana dashboard, a scrape example and promtool alert
+  tests for stale sync, SOA divergence, deadlines, DNS failures and routing
+  loss.
+- **Outage validation:** combined controller-outage tests verified stale-sync
+  alerts, continued advertising within the offline window, single-site DNS
+  withdrawal, offline deadline expiry and convergence after reconnect.
 
 ### Validation coverage
 
 | Environment | Verified | Still open |
 | --- | --- | --- |
-| Debian 13 and AlmaLinux 10.3 VMs | Offline restart, published package upgrades, BIRD compatibility and repeatable Ansible runs | Physical host installation and recovery (deferred to v1.0.0) |
-| FRR 10.3 and 10.6.1 on systemd | IPv4 BGP and BFD with FRR and BIRD receivers; withdrawal after agent SIGKILL on Debian | Independent daemon failures and recovery |
-| [Two-node K3s lab](deployments/lab/README.md#two-node-k3s-forwarding-and-abrupt-loss) | IPv4 Anycast, ECMP, BFD and node loss with BIRD; FRR manifests rendered and tested | Live FRR tests on Kubernetes |
-| IPv6 | Selective withdrawal of an FRR `network` statement | End-to-end Anycast DNS over UDP and TCP |
+| Debian 13 and AlmaLinux 10.3 VMs | Offline restart, package upgrades, BIRD compatibility and repeatable Ansible runs | Physical host installation and recovery (deferred to v1.0.0) |
+| FRR 10.3 and 10.6.1 on systemd | IPv4/IPv6 BGP and BFD; independent `bgpd`, `bfdd` and `zebra` restart recovery on Debian | Independent daemon restart test on AlmaLinux |
+| [Two-node K3s lab](deployments/lab/README.md#v0100-routing-reliability-and-observability-lab) | Live FRR daemon restart and socket replacement recovery without Pod replacement; BFD loss and convergence with BIRD sites | |
+| Dual-stack Anycast | IPv4 and IPv6 VIP queries over UDP/TCP through ECMP, per-family withdrawal, BFD loss/convergence | |
+| Monitoring | Live DNS, BGP/BFD and stale-sync alerts; promtool firing/clearing tests for all 15 rules | |
+| IPv6 | End-to-end Anycast DNS over UDP and TCP | |
 
 ## Proposed milestones
 
 Versions indicate priorities. Dates and scope remain open.
-
-### v0.10.0 — Routing reliability and observability
-
-| Priority | Work | Completion criteria |
-| --- | --- | --- |
-| P0 | FRR on K3s and systemd | Restart `bgpd`, `bfdd` and `zebra` separately. Recover from VTY socket replacement without manual Pod replacement. Compare agent status with peer routes and DNS answers throughout. |
-| P0 | Dual-stack Anycast | Query one IPv4 and one IPv6 VIP over UDP and TCP through an ECMP router. Fail each address family separately and verify that the other keeps serving. Measure loss and convergence with and without BFD. |
-| P1 | Monitoring | Publish Prometheus rules, Grafana dashboards and alert examples. Trigger and clear alerts for stale sync, SOA divergence, approaching signature and offline deadlines, DNS failures and BGP/BFD loss. |
-
-Physical host installation, upgrades and offline reboot verification are
-deferred to v1.0.0 production readiness; VM tests cover routing, DNS and sync
-failure behaviour for this milestone.
-
-**Combined outage test:** disconnect both sites from the controller beyond
-`max_staleness`. Confirm that a sync alert fires while healthy sites keep
-advertising within the offline window. Stop DNS at one site and verify that
-only its paths disappear. Test expiry of required zone data separately, then
-reconnect and verify that both sites converge before resuming advertisements.
 
 ### v0.11.0 — Controller high availability
 

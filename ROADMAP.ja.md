@@ -7,52 +7,36 @@
 コントローラへの HTTPS 接続を使います。通信断の間も、各拠点はローカル DNS の
 応答と検証済みデータの有効性に基づいて経路広告の継続を判断します。
 
-## [v0.9.0](https://github.com/akam1o/arca-dns/releases/tag/v0.9.0) で提供済みの機能
+## [v0.10.0](https://github.com/akam1o/arca-dns/releases/tag/v0.10.0) で提供済みの機能
 
-- **経路制御：** 既定のバックエンドは FRRouting（FRR）です。経路制御は明示的に
-  有効化します。既存の `bird.enabled: true` 設定では BIRD を継続利用できます。
-  [更新時の注意点](README.ja.md#090-への更新時の注意点)を参照してください。
-- **オフライン運用：** 再起動時の検証済みゾーンの復元、更新失敗時のロールバック、
-  必須ゾーンに応じたプレフィックス別の広告制御に対応しています。通信断中の広告期間は
-  `sync.max_offline_duration` が上限です。DNSSEC 署名の期限によっては短くなります。
-- **拠点管理：** [コントローラ API](docs/api.ja.md) でノードの状態報告、メンテナンス、
-  署名付きの拠点別割り当て、1 拠点へのレコード先行配布と手動での本展開・
-  ロールバックを扱えます。
-- **導入：** [Ansible ロール](deployments/ansible/README.ja.md) は DEB/RPM の
-  ローリング更新、任意の BFD 設定、対向ルーターでの経路受信確認に対応しています。
-  [DaemonSet](deployments/kubernetes/agent/README.ja.md) ではホストの DNS・経路制御
-  デーモンを利用します。[ホスト監視](deployments/route-guard/README.ja.md)と
-  ウォッチドッグでエージェントの異常終了やハングに備えられます。
+- **経路制御の信頼性：** systemd と K3s 上で FRR の `bgpd`・`bfdd`・`zebra` を
+  個別に再起動できます。Kubernetes Agent は `/run/frr` ディレクトリをマウントし、
+  VTY ソケット再作成後も Pod の交換なしで再接続・経路復元します。BIRD Agent も
+  BIRD 再起動後に管理対象の static protocol を復元します。
+  [更新時の注意点](README.ja.md#0100-への更新時の注意点)を参照してください。
+- **デュアルスタック Anycast：** ECMP ルーター経由で IPv4・IPv6 の VIP に UDP・TCP で
+  応答します。プレフィックス別制御で片系のみ撤回でき、BFD の有無による損失と収束を
+  測定しました。
+- **監視：** オフライン期限、ゾーン別 SOA シリアル、FRR デーモン・BGP・BFD の
+  メトリクスを追加しました。`deployments/monitoring/` に Prometheus ルール、
+  Grafana ダッシュボード、スクレイプ例、全 15 ルールの promtool テストを公開しています。
+- **通信断の検証：** controller 遮断中の stale アラート、オフライン期限内の広告継続、
+  片側 DNS 停止時の経路撤回、オフライン期限切れ、再接続後の収束を確認しました。
 
 ### 検証範囲
 
 | 環境 | 確認済み | 残る検証 |
 | --- | --- | --- |
-| Debian 13・AlmaLinux 10.3 の VM | オフライン再起動、公開パッケージへの更新、BIRD 互換性、Ansible 再実行時の変更なし | 物理ホストへの導入・復旧（v1.0.0 へ先送り） |
-| systemd 上の FRR 10.3・10.6.1 | FRR・BIRD 対向での IPv4 BGP と BFD、Debian でのエージェント強制終了後の撤回 | 各デーモンの個別障害と復旧 |
-| [K3s 2 ノード](deployments/lab/README.md#two-node-k3s-forwarding-and-abrupt-loss) | BIRD での IPv4 Anycast・ECMP・BFD・ノード停止試験、FRR 用マニフェストの生成とテスト | Kubernetes 上での FRR 実機試験 |
-| IPv6 | FRR で指定した `network` 文だけを削除 | UDP・TCP での Anycast DNS 実通信 |
+| Debian 13・AlmaLinux 10.3 の VM | オフライン再起動、パッケージ更新、BIRD 互換性、Ansible 再実行時の変更なし | 物理ホストへの導入・復旧（v1.0.0 へ先送り） |
+| systemd 上の FRR 10.3・10.6.1 | IPv4/IPv6 BGP と BFD、Debian での `bgpd`・`bfdd`・`zebra` 個別再起動からの復旧 | AlmaLinux での各デーモン個別再起動試験 |
+| [K3s 2 ノード](deployments/lab/README.md#v0100-routing-reliability-and-observability-lab) | FRR デーモン再起動とソケット再作成からの Pod 交換なし復旧、BIRD サイトでの BFD 損失・収束 | |
+| デュアルスタック Anycast | ECMP 経由の IPv4/IPv6 VIP UDP・TCP 問い合わせ、片系撤回、BFD の有無による損失と収束 | |
+| 監視 | DNS・BGP/BFD・stale アラートの実環境確認、全 15 ルールの promtool 発報・解除テスト | |
+| IPv6 | UDP・TCP での Anycast DNS 実通信 | |
 
 ## 今後の計画案
 
 バージョンは優先順位の目安です。リリース時期と対象範囲は未確定です。
-
-### v0.10.0 — 経路制御の信頼性と監視
-
-| 優先度 | 項目 | 完了条件 |
-| --- | --- | --- |
-| P0 | K3s・systemd 上の FRR | `bgpd`・`bfdd`・`zebra` を個別に再起動する。VTY ソケット再作成後も Pod の手動交換なしで復旧し、障害中と復旧後のエージェント報告を対向経路・DNS 応答と照合する。 |
-| P0 | デュアルスタック Anycast | ECMP ルーター経由で IPv4・IPv6 の VIP に UDP・TCP で問い合わせる。片方の障害時も他方の応答が継続することを確認し、BFD の有無による損失と収束時間を測る。 |
-| P1 | 監視 | Prometheus ルール、Grafana ダッシュボード、アラート例を公開する。同期遅延、SOA 不一致、署名期限・オフライン期限の接近、DNS 障害、BGP・BFD 断で発報と解除を確認する。 |
-
-物理ホストへの導入・更新・オフライン再起動の検証は v1.0.0 の本番整備まで
-先送りします。このマイルストーンでは VM で経路制御・DNS・同期の障害挙動を
-確認します。
-
-**複合障害試験：** 2 拠点とコントローラの通信を `max_staleness` を超えて遮断します。
-同期アラートが発生しても、正常な拠点がオフライン期限内は広告を継続することを確認します。
-次に片側の DNS を停止し、その拠点の経路だけが消えることを確かめます。必須ゾーンの
-期限切れは別途試験し、再接続後に両拠点のデータが収束して広告を再開することを確認します。
 
 ### v0.11.0 — コントローラの高可用化
 

@@ -8,6 +8,29 @@ English | [日本語](README.ja.md)
 
 arca-dns is a high-availability, scalable authoritative DNS system with BGP Anycast + ECMP and a split control/data plane architecture.
 
+## Upgrading to 0.10.0
+
+Routing configuration is unchanged. Upgrade the controller and agents normally.
+
+- Kubernetes edge agents must mount `/run/frr` as a directory instead of only
+  `/run/frr/bgpd.vty`, and include the FRR VTY group GID in
+  `supplementalGroups`. This lets the agent reconnect after `bgpd` recreates
+  its VTY socket and read `bgpd.vty`, `bfdd.vty` and `zebra.vty` for the new
+  daemon and peer metrics. Keep other files in `/run/frr` inaccessible to the
+  agent account.
+- Systemd agents now query the FRR VTY sockets in the directory of
+  `routing.socket_path` for metrics. Ensure the agent can traverse `/run/frr`
+  and access `bgpd.vty`, `bfdd.vty` and `zebra.vty` when using the published
+  Prometheus rules.
+- BIRD agents now restore their managed static protocols after a BIRD restart;
+  no configuration change is required.
+- Optional monitoring assets are in
+  [`deployments/monitoring`](deployments/monitoring/README.md): Prometheus
+  rules, a Grafana dashboard and a scrape example.
+- While route state cannot be confirmed, `/status` reports
+  `bgp_control_status: "unknown"` and `bgp_announced: null`, and
+  `arca_dns_agent_bgp_routes_announced` is `-1`.
+
 ## Upgrading to 0.9.0
 
 FRRouting (FRR) is the default for new deployments. Routing remains opt-in.
