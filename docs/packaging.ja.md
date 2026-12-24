@@ -11,6 +11,11 @@ arca-dns は以下向けに DEB / RPM パッケージをビルドできます。
 
 ## 前提条件
 
+Debian 13 と AlmaLinux 10.3 での検証手順は
+[オフライン再起動の検証環境](../deployments/lab/README.md)を参照してください。
+同居構成では root で動くエージェントがコントローラの DB・鍵・配布ファイルの
+所有者を変更しないよう、共有ディレクトリは同梱の tmpfiles で作成します。
+
 - Go ツールチェーン
 - ローカルに GoReleaser をインストール
   - https://goreleaser.com/install/

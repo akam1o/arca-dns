@@ -11,6 +11,11 @@ This repo uses **GoReleaser + nfpm** to generate packages for Linux `amd64` and 
 
 ## Prerequisites
 
+See the [offline restart lab](../deployments/lab/README.md) for tested Debian
+13 and AlmaLinux 10.3 configurations. When running both services, the root
+agent must not take ownership of the controller's private database, keys or
+artifacts. Keep shared directories provisioned by the packaged tmpfiles rules.
+
 - Go toolchain
 - GoReleaser installed locally
   - https://goreleaser.com/install/
