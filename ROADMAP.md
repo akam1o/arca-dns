@@ -2,118 +2,74 @@
 
 English | [日本語](ROADMAP.ja.md)
 
-**Manage zones centrally and let each site serve DNS independently.** Operators
-should be able to choose VMs, bare metal, or Kubernetes for each point of
-presence (PoP). A site should need only outbound HTTPS to the controller for
-zone synchronization. DNS queries and local routing decisions must continue
-without a live connection to the control plane.
+**Manage zones centrally and let each site serve DNS independently.** The
+controller manages zones, signs them with DNSSEC and distributes artifacts.
+Each site initiates outbound HTTPS connections for synchronization. Local DNS
+checks and verified data determine whether the site can continue advertising
+routes during a controller outage.
 
-## Starting point
+## Shipped in [v0.9.0](https://github.com/akam1o/arca-dns/releases/tag/v0.9.0)
 
-The [current architecture](docs/architecture.md) already separates the
-controller (zone management, DNSSEC signing, artifact distribution) from the
-agent (zone synchronization, local DNS checks, BIRD control). The controller
-has Kubernetes manifests and a Compose example. Hosts can use the existing
-[DEB/RPM packages and systemd units](docs/packaging.md).
+- **Routing:** FRRouting (FRR) is the default backend. Routing remains opt-in.
+  Existing `bird.enabled: true` configurations retain BIRD. See the
+  [upgrade notes](README.md#upgrading-to-090).
+- **Offline operation:** agents can restore verified zones after a restart,
+  roll back failed updates and control each prefix according to its required
+  zones. `sync.max_offline_duration` bounds offline advertising. DNSSEC
+  signature expiry can shorten that window.
+- **Site management:** the [controller API](docs/api.md) supports node reports,
+  maintenance, signed site assignments and record rollouts to a canary site
+  with manual promotion or rollback.
+- **Deployment:** the [Ansible role](deployments/ansible/README.md) supports
+  rolling DEB/RPM upgrades, optional BFD and receiving-router checks.
+  The [DaemonSet](deployments/kubernetes/agent/README.md) runs the agent
+  alongside host DNS and routing daemons. A [host guard](deployments/route-guard/README.md)
+  and watchdogs cover agent crashes and hangs.
 
-The priorities below describe planned work, in order, without release dates.
-Each milestone includes a test for completion. For installation instructions,
-see the [deployment guide](docs/deployment.md).
+### Validation coverage
 
-## P0 — Keep healthy sites online during controller outages
+| Environment | Verified | Still open |
+| --- | --- | --- |
+| Debian 13 and AlmaLinux 10.3 VMs | Offline restart, published package upgrades, BIRD compatibility and repeatable Ansible runs | Physical host installation and recovery |
+| FRR 10.3 and 10.6.1 on systemd | IPv4 BGP and BFD with FRR and BIRD receivers; withdrawal after agent SIGKILL on Debian | Independent daemon failures and recovery |
+| [Two-node K3s lab](deployments/lab/README.md#two-node-k3s-forwarding-and-abrupt-loss) | IPv4 Anycast, ECMP, BFD and node loss with BIRD; FRR manifests rendered and tested | Live FRR tests on Kubernetes |
+| IPv6 | Selective withdrawal of an FRR `network` statement | End-to-end Anycast DNS over UDP and TCP |
 
-**In progress:** [bounded offline routing](docs/architecture.md#failure-scenarios)
-is available through `sync.max_offline_duration`. The agent supports verified
-rollback and [per-prefix routing](docs/operations.md#per-prefix-routing).
-CI checks route isolation with two BIRD peers. A full two-site outage test
-with the controller, DNS servers and BGP peers together remains open.
+## Proposed milestones
 
-Separate three signals in agent metrics, status responses, and routing decisions:
+Versions indicate priorities. Dates and scope remain open.
 
-| Signal | What the agent checks |
-| --- | --- |
-| Serving health | Can the local DNS service return the expected answers? |
-| Sync health | When did the last successful sync occur? Which updates failed? |
-| Data validity | Are the active zones verified and within their serving limits, including DNSSEC signature lifetimes? |
+### v0.10.0 — Routing reliability and observability
 
-Define the following behavior for sites where the agent controls BGP:
+| Priority | Work | Completion criteria |
+| --- | --- | --- |
+| P0 | FRR on K3s and systemd | Restart `bgpd`, `bfdd` and `zebra` separately. Recover from VTY socket replacement without manual Pod replacement. Compare agent status with peer routes and DNS answers throughout. |
+| P0 | Dual-stack Anycast | Query one IPv4 and one IPv6 VIP over UDP and TCP through an ECMP router. Fail each address family separately and verify that the other keeps serving. Measure loss and convergence with and without BFD. |
+| P1 | Monitoring | Publish Prometheus rules, Grafana dashboards and alert examples. Trigger and clear alerts for stale sync, SOA divergence, approaching signature and offline deadlines, DNS failures and BGP/BFD loss. |
+| P1 | Bare metal | Install and upgrade a physical host, repeat Ansible with zero changes, then reboot offline. Verify the expected serials and routes with valid state and no advertisement with corrupt or missing state. |
 
-| Event | Expected behavior |
-| --- | --- |
-| Controller unreachable or sync exceeds `max_staleness` | Alert on sync health. Keep serving and advertising while serving health and data validity pass. |
-| New artifact fails verification or reload | Keep or restore the last successfully applied version. Report the failed update. |
-| Local DNS checks repeatedly fail | Withdraw routes after the failure threshold. Require the recovery threshold before advertising again. |
-| DNSSEC signatures approach expiry | Alert before expiry. Define which zones are required for each advertised prefix and withdraw an affected prefix if required data expires. |
+**Combined outage test:** disconnect both sites from the controller beyond
+`max_staleness`. Confirm that a sync alert fires while healthy sites keep
+advertising within the offline window. Stop DNS at one site and verify that
+only its paths disappear. Test expiry of required zone data separately, then
+reconnect and verify that both sites converge before resuming advertisements.
 
-Document the policy and its migration path for existing deployments. Include
-unsigned zones, maximum offline duration, and the impact of multiple zones
-sharing one Anycast address.
+### v0.11.0 — Controller high availability
 
-**Done when:** disconnect two sites from the controller for longer than
-`max_staleness`. Verify DNS answers, sync alerts, and continued advertisements
-at both sites. Stop DNS at one site and verify that only its routes disappear.
-Test expiry separately with a controlled clock.
+Run two controllers against shared database and artifact storage. Fail over
+during a zone update, signing and canary promotion. Verify that each update
+has one authoritative result, SOA serials never regress and both controllers
+agree on assignments and rollout state.
 
-## P1 — Make VM and bare-metal deployments reproducible
+### v0.12.0 — DNSSEC operations and capacity planning
 
-**In progress:** [offline restart](docs/operations.md#offline-restart) is opt-in.
-Automated tests cover recovery, rejection of invalid state and reconnection.
-The [VM lab](deployments/lab/README.md) verified offline guest reboots on Debian
-13 and AlmaLinux 10.3, upgrades from v0.8.2 to a development snapshot, and
-route expiry and deletion reconciliation across two sites sharing a controller.
-The lab also verified IPv4 Anycast forwarding through a Linux ECMP router,
-single-site NSD outages and sequential package updates with the same application
-code. Bare-metal testing remains open.
+Exercise scheduled key rollover and recovery from an interrupted rollover.
+Validate the chain of trust throughout. Publish reproducible load tests with
+zone counts, query rates, latency percentiles, resource use and propagation
+times for signed updates.
 
-- Publish a tested OS and package matrix for DEB/RPM + systemd. Document
-  permissions, persistent paths, and NSD, optional Unbound, and BIRD setup.
-- Persist the last verified and successfully applied zone versions and the
-  metadata needed to restore them. Commit state atomically and record deletions
-  so a restart cannot bring back a removed zone.
-- On startup, validate local state and check DNS answers before advertising.
-  With no valid local state and no controller, keep routes withdrawn.
-- Keep one agent binary, configuration schema, and HTTPS API across deployment
-  methods. Leave process supervision and host provisioning to deployment tools.
+### v1.0.0 — Production readiness and BIRD retirement
 
-**Done when:** install and upgrade an agent on both a VM and a bare-metal
-host. Reboot each with the controller offline, verify the expected zone serials
-and routes, then reconnect and verify convergence. Repeat with missing or
-corrupt state and confirm that the node stays out of rotation.
-
-## P2 — Manage sites and automate host deployment
-
-- [Node inventory](docs/api.md#node-inventory-opt-in) is available with
-  configured IDs and labels. Two VM sites verified reporting of SOA serials,
-  sync time, DNS health, data validity and route state, including stale reports.
-- [Site assignments](docs/api.md#site-assignments) are opt-in. Two VM sites
-  verified selective distribution and explicit removal after reconnect.
-- [Per-node maintenance](docs/api.md#node-maintenance-opt-in) is implemented.
-  Two VM sites verified continued service and recovery during withdrawal.
-- [Record rollouts](docs/api.md#record-rollouts) support one canary site,
-  manual promotion and rollback. Two VMs verified that DNS failures and
-  stale observations block promotion.
-- The [Ansible role](deployments/ansible/README.md) manages packages, configuration,
-  services and rolling upgrades. Both upgrades and [clean installations](deployments/lab/README.md#clean-ansible-installation)
-  on three VMs converged with zero changes on replay. Physical hosts remain untested.
-
-**Done when:** provision two sites, run the role again with no changes, and
-deploy a zone update to one site. Verify that a failed canary stops rollout,
-that rollback restores the expected DNS answers, and that draining one node
-leaves its peers serving.
-
-## P3 — Add Kubernetes as an agent deployment option
-
-Verified the [DaemonSet](deployments/kubernetes/agent/README.md) with a systemd
-site on one controller, including offline replacement, withdrawal and refusal
-to advertise without a checkpoint. A separate [two-node K3s handoff](deployments/kubernetes/agent/handoff.md)
-verified zone updates and DNS answers while the Kubernetes API was down.
-
-- Provide a DaemonSet example using the same agent and configuration as host
-  deployments. Document host networking, port 53 ownership, BIRD socket
-  access, minimum privileges, and node-local persistence.
-- Define route withdrawal on pod termination and recovery after rescheduling.
-  Keep the Kubernetes API out of the zone synchronization and DNS query paths.
-
-**Done when:** operate a Kubernetes site and a systemd site against one
-controller. Run the same outage and recovery tests at both sites, then replace
-an agent pod and verify that it advertises only after local validation succeeds.
+BIRD is deprecated. Remove it only after FRR passes the outage tests across
+supported deployment methods and operators have a tested migration and rollback
+procedure. Publish the supported OS, routing daemon and deployment matrix.
