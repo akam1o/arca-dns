@@ -69,3 +69,7 @@ added and removed a temporary A record on the DNS controller and observed
 serials `2026122404` and `2026122405` on the worker and systemd site.
 The worker container ID stayed unchanged. This tests local peers and direct
 queries, without a shared external Anycast path.
+
+A [separate forwarding test](../../lab/README.md#two-node-k3s-forwarding-and-abrupt-loss)
+measured DNS failures and route convergence through a common virtual router
+during maintenance and worker VM pauses, with and without BFD.
