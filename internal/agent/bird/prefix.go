@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/akam1o/arca-dns/pkg/config"
@@ -47,8 +48,18 @@ func WithdrawStatic(ctx context.Context, client Client, names []string) error {
 
 // PrefixLoop controls dedicated static protocols while BGP sessions stay up.
 type PrefixLoop struct {
-	routes   []prefixRoute
-	eligible func(time.Time) map[string]bool
+	routes    []prefixRoute
+	eligible  func(time.Time) map[string]bool
+	completed atomic.Pointer[time.Time]
+}
+
+// LastCycle reports progress independently of DNS health or route state.
+// Reading it must not wait for a stalled BIRD command or maintenance lock.
+func (p *PrefixLoop) LastCycle() time.Time {
+	if t := p.completed.Load(); t != nil {
+		return *t
+	}
+	return time.Time{}
 }
 
 func NewPrefixLoop(ctx context.Context, client Client, cfg config.BIRDConfig, eligible func(time.Time) map[string]bool, logger *zap.Logger) (*PrefixLoop, error) {
@@ -113,6 +124,8 @@ func (p *PrefixLoop) processSignal(ctx context.Context, dns HealthSignal) {
 		}
 		route.loop.processSignal(ctx, signal)
 	}
+	now := time.Now()
+	p.completed.Store(&now)
 }
 
 func (p *PrefixLoop) Run(ctx context.Context, signals <-chan HealthSignal) error {
