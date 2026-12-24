@@ -24,7 +24,8 @@ func New(id string, hold bool) string {
 		action = "hold"
 	}
 	var revision [16]byte
-	rand.Read(revision[:])
+	// crypto/rand.Read always fills the buffer or terminates the process.
+	_, _ = rand.Read(revision[:])
 	return id + ":" + action + ":" + hex.EncodeToString(revision[:])
 }
 
