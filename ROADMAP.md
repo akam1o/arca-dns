@@ -85,8 +85,8 @@ corrupt state and confirm that the node stays out of rotation.
 - [Node inventory](docs/api.md#node-inventory-opt-in) is available with
   configured IDs and labels. Two VM sites verified reporting of SOA serials,
   sync time, DNS health, data validity and route state, including stale reports.
-- Define zone assignment by site, including a default for existing agents.
-  Distinguish an explicit removal from an incomplete controller response.
+- [Site assignments](docs/api.md#site-assignments) are opt-in. Two VM sites
+  verified selective distribution and explicit removal after reconnect.
 - [Per-node maintenance](docs/api.md#node-maintenance-opt-in) is implemented.
   Two VM sites verified continued service and recovery during withdrawal.
 - Support canary updates at one site, a pause before wider rollout and rollback.

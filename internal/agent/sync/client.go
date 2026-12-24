@@ -457,6 +457,19 @@ func readErrorResponseBody(body io.Reader) string {
 
 // ListZones retrieves the list of zones from the controller.
 func (c *Client) ListZones(ctx context.Context) ([]ZoneInfo, error) {
+	zones, _, err := c.zonePlan(ctx)
+	return zones, err
+}
+
+func (c *Client) zonePlan(ctx context.Context) ([]ZoneInfo, *model.NodeAssignment, error) {
+	if c.config.Site != "" {
+		return c.sitePlan(ctx)
+	}
+	zones, err := c.globalZones(ctx)
+	return zones, nil, err
+}
+
+func (c *Client) globalZones(ctx context.Context) ([]ZoneInfo, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -530,9 +543,21 @@ func (c *Client) listZonesPage(ctx context.Context, offset, limit int) (*listZon
 	query.Set("limit", fmt.Sprintf("%d", limit))
 	endpoint.RawQuery = query.Encode()
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint.String(), nil)
+	body, _, err := c.getList(ctx, endpoint.String(), offset == 0)
 	if err != nil {
-		return nil, fmt.Errorf("failed to create request: %w", err)
+		return nil, err
+	}
+	var result listZonesResponse
+	if err := json.Unmarshal(body, &result); err != nil {
+		return nil, fmt.Errorf("failed to decode response: %w", err)
+	}
+	return &result, nil
+}
+
+func (c *Client) getList(ctx context.Context, endpoint string, first bool) ([]byte, http.Header, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
+	if err != nil {
+		return nil, nil, fmt.Errorf("failed to create request: %w", err)
 	}
 
 	// Add authentication header
@@ -545,27 +570,22 @@ func (c *Client) listZonesPage(ctx context.Context, offset, limit int) (*listZon
 		// Only retry exhaustion on transport failures or 5xx permits
 		// offline startup. A rejected or malformed list is not an outage.
 		var certErr *tls.CertificateVerificationError
-		if offset == 0 && ctx.Err() == nil && !errors.As(err, &certErr) {
-			return nil, fmt.Errorf("%w: %w", errControllerUnavailable, err)
+		if first && ctx.Err() == nil && !errors.As(err, &certErr) {
+			return nil, nil, fmt.Errorf("%w: %w", errControllerUnavailable, err)
 		}
-		return nil, err
+		return nil, nil, err
 	}
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("unexpected status code: %d, body: %s", resp.StatusCode, readErrorResponseBody(resp.Body))
+		return nil, nil, fmt.Errorf("unexpected status code: %d, body: %s", resp.StatusCode, readErrorResponseBody(resp.Body))
 	}
 
-	var result listZonesResponse
 	body, err := c.readResponseBody(resp.Body)
 	if err != nil {
-		return nil, fmt.Errorf("failed to read response body: %w", err)
+		return nil, nil, fmt.Errorf("failed to read response body: %w", err)
 	}
-	if err := json.Unmarshal(body, &result); err != nil {
-		return nil, fmt.Errorf("failed to decode response: %w", err)
-	}
-
-	return &result, nil
+	return body, resp.Header, nil
 }
 
 // FetchSignedZone fetches a signed zone file from the controller. If currentETag

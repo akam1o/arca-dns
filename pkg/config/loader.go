@@ -267,6 +267,14 @@ func validateControllerAPIConfig(api *APIConfig, observability *ObservabilityCon
 var nodeIdentifier = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,62}$`)
 
 func validateNodes(api *APIConfig) error {
+	if api.AssignmentDir != "" {
+		if len(api.Nodes) == 0 || !api.Auth.Enabled {
+			return fmt.Errorf("api.assignment_dir requires authenticated api.nodes")
+		}
+		if err := validateAbsoluteLocalPath("api.assignment_dir", api.AssignmentDir); err != nil {
+			return err
+		}
+	}
 	if api.MaintenanceDir != "" {
 		if len(api.Nodes) == 0 {
 			return fmt.Errorf("api.maintenance_dir requires api.nodes")
@@ -916,6 +924,14 @@ func isPlaceholderSecret(value string) bool {
 
 // ValidateAgentConfig validates the agent configuration.
 func ValidateAgentConfig(cfg *AgentConfig) error {
+	if cfg.Controller.Site != "" {
+		if !nodeIdentifier.MatchString(cfg.Controller.Site) || cfg.Controller.NodeID == "" || cfg.Controller.AllowPlaintextAPIKey {
+			return fmt.Errorf("controller.site requires a valid site, controller.node_id and allow_plaintext_api_key=false")
+		}
+		if !cfg.Sync.VerifyChecksums || !cfg.Sync.VerifySignatures {
+			return fmt.Errorf("controller.site requires sync.verify_checksums and sync.verify_signatures")
+		}
+	}
 	if cfg.Controller.MaintenanceDir != "" {
 		if !cfg.BIRD.Enabled || cfg.Controller.NodeID == "" {
 			return fmt.Errorf("controller.maintenance_dir requires bird.enabled and controller.node_id")

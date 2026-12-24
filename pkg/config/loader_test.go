@@ -14,6 +14,29 @@ import (
 const validTestAPIKeyHash = "sha256:0000000000000000000000000000000000000000000000000000000000000000"
 const alternateValidTestAPIKeyHash = "sha256:1111111111111111111111111111111111111111111111111111111111111111"
 
+func TestSiteAssignmentPrerequisites(t *testing.T) {
+	api := DefaultControllerConfig().API
+	api.AssignmentDir = t.TempDir()
+	require.ErrorContains(t, validateNodes(&api), "authenticated api.nodes")
+	api.Nodes = []NodeConfig{{ID: "one", Site: "east", Principal: "agent"}}
+	api.Auth.Enabled = true
+	api.Auth.APIKeyRoles = map[string]string{"agent": "agent"}
+	require.NoError(t, validateNodes(&api))
+	api.AssignmentDir = "relative"
+	require.ErrorContains(t, validateNodes(&api), "assignment_dir")
+
+	agent := DefaultAgentConfig()
+	agent.Controller.Site = "east"
+	require.ErrorContains(t, ValidateAgentConfig(agent), "node_id")
+	agent.Controller.NodeID = "one"
+	agent.Controller.AllowPlaintextAPIKey = false
+	agent.Sync.VerifySignatures = false
+	require.ErrorContains(t, ValidateAgentConfig(agent), "verify_signatures")
+	agent.Sync.VerifySignatures = true
+	agent.Sync.VerifyChecksums = false
+	require.ErrorContains(t, ValidateAgentConfig(agent), "verify_checksums")
+}
+
 func TestMaintenancePrerequisites(t *testing.T) {
 	api := DefaultControllerConfig().API
 	api.MaintenanceDir = t.TempDir()

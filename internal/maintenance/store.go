@@ -5,12 +5,10 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
-	"fmt"
-	"io"
-	"os"
-	"path/filepath"
 	"regexp"
 	"strings"
+
+	"github.com/akam1o/arca-dns/internal/statefile"
 )
 
 const Header = "X-Arca-Node-Policy"
@@ -40,74 +38,24 @@ func Valid(id, policy string) bool {
 
 func Held(policy string) bool { return strings.Contains(policy, ":hold:") }
 
-func checkDir(dir, id string) error {
-	if !validID.MatchString(id) || !filepath.IsAbs(dir) {
-		return errors.New("invalid maintenance path or node ID")
-	}
-	info, err := os.Lstat(dir)
-	if err != nil {
-		return err
-	}
-	if !info.IsDir() || info.Mode().Perm()&0022 != 0 {
-		return fmt.Errorf("unsafe maintenance directory %s", dir)
-	}
-	return nil
-}
-
 // Read returns an empty policy for a node that has not been initialized.
 func Read(dir, id string) (string, error) {
-	if err := checkDir(dir, id); err != nil {
+	if !validID.MatchString(id) {
+		return "", errors.New("invalid maintenance node ID")
+	}
+	data, err := statefile.Read(dir, id+".policy", 128)
+	if err != nil || data == nil {
 		return "", err
 	}
-	path := filepath.Join(dir, id+".policy")
-	info, err := os.Lstat(path)
-	if errors.Is(err, os.ErrNotExist) {
-		return "", nil
-	}
-	if err != nil {
-		return "", err
-	}
-	if !info.Mode().IsRegular() || info.Size() > 128 {
-		return "", errors.New("invalid maintenance file")
-	}
-	f, err := os.Open(path)
-	if err != nil {
-		return "", err
-	}
-	defer f.Close()
-	data, err := io.ReadAll(io.LimitReader(f, 129))
-	if err != nil || !Valid(id, string(data)) {
+	if !Valid(id, string(data)) {
 		return "", errors.New("invalid maintenance policy")
 	}
 	return string(data), nil
 }
 
 func Write(dir, id, policy string) error {
-	if !Valid(id, policy) {
+	if !validID.MatchString(id) || !Valid(id, policy) {
 		return errors.New("invalid maintenance policy")
 	}
-	if err := checkDir(dir, id); err != nil {
-		return err
-	}
-	f, err := os.CreateTemp(dir, ".policy-*")
-	if err != nil {
-		return err
-	}
-	defer os.Remove(f.Name())
-	if _, err = f.WriteString(policy); err == nil {
-		err = f.Sync()
-	}
-	closeErr := f.Close()
-	if err != nil || closeErr != nil {
-		return errors.Join(err, closeErr)
-	}
-	if err := os.Rename(f.Name(), filepath.Join(dir, id+".policy")); err != nil {
-		return err
-	}
-	d, err := os.Open(dir)
-	if err != nil {
-		return err
-	}
-	defer d.Close()
-	return d.Sync()
+	return statefile.Write(dir, id+".policy", []byte(policy))
 }

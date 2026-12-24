@@ -35,15 +35,16 @@ type ZoneSyncState struct {
 
 // Syncer manages zone synchronization from controller to agent.
 type Syncer struct {
-	reconcileMu sync.Mutex // serialize file mutations, checkpoint commits and startup recovery
-	restored    bool
-	client      *Client
-	fileMgr     *FileManager
-	config      config.SyncConfig
-	logger      *zap.Logger
-	zoneStates  map[string]*ZoneSyncState // Track state per zone
-	lastSuccess time.Time                 // Last fully successful reconciliation
-	mu          sync.RWMutex              // Protects zoneStates and lastSuccess
+	reconcileMu        sync.Mutex // serialize file mutations, checkpoint commits and startup recovery
+	restored           bool
+	assignmentRevision string
+	client             *Client
+	fileMgr            *FileManager
+	config             config.SyncConfig
+	logger             *zap.Logger
+	zoneStates         map[string]*ZoneSyncState // Track state per zone
+	lastSuccess        time.Time                 // Last fully successful reconciliation
+	mu                 sync.RWMutex              // Protects zoneStates and lastSuccess
 
 	onZoneApplied        func(ctx context.Context, zoneName string) error
 	onZoneApplyRollback  func(ctx context.Context, zoneName string, hadPrevious bool) error
@@ -161,7 +162,7 @@ func (s *Syncer) SyncAll(ctx context.Context) error {
 	s.logger.Debug("Starting sync cycle")
 
 	// Step 1: Fetch zone list from controller
-	zones, err := s.client.ListZones(ctx)
+	zones, assignment, err := s.client.zonePlan(ctx)
 	if err != nil {
 		if s.config.RestoreOnStart && s.GetLastSuccessTime().IsZero() && errors.Is(err, errControllerUnavailable) {
 			if restoreErr := s.restoreCheckpoint(ctx); restoreErr != nil {
@@ -172,6 +173,13 @@ func (s *Syncer) SyncAll(ctx context.Context) error {
 	}
 	if err := validateControllerZoneList(zones); err != nil {
 		return err
+	}
+	var pendingRemoval bool
+	if assignment != nil {
+		pendingRemoval, err = s.checkCoverage(assignment)
+		if err != nil {
+			return err
+		}
 	}
 
 	s.logger.Debug("Fetched zone list",
@@ -210,12 +218,30 @@ func (s *Syncer) SyncAll(ctx context.Context) error {
 		}
 	}
 
-	deleteCount, deleteErrorCount := s.deleteRemovedZones(ctx, controllerZones, controllerZoneFiles)
+	var deleteCount, deleteErrorCount int
+	if pendingRemoval && zoneErrorCount == 0 {
+		// A large download may have overlapped a change of assignment.
+		_, latest, err := s.client.sitePlan(ctx)
+		if err != nil {
+			return fmt.Errorf("recheck assignment before removal: %w", err)
+		}
+		if latest.Revision != assignment.Revision {
+			return fmt.Errorf("assignment changed during sync; deferring removal")
+		}
+	}
+	if assignment == nil || zoneErrorCount == 0 {
+		deleteCount, deleteErrorCount = s.deleteRemovedZones(ctx, controllerZones, controllerZoneFiles)
+	}
 	successCount += deleteCount
 	errorCount += deleteErrorCount
 
 	// Update last success time only after a fully clean reconciliation.
 	if errorCount == 0 && (successCount > 0 || len(zones) == 0) {
+		if assignment != nil {
+			s.mu.Lock()
+			s.assignmentRevision = assignment.Revision
+			s.mu.Unlock()
+		}
 		s.recordSyncSuccess(time.Now())
 		if s.config.RestoreOnStart {
 			if err := s.saveCheckpoint(); err != nil {
@@ -640,7 +666,9 @@ func (s *Syncer) SyncZone(ctx context.Context, zoneName string) error {
 	// Fetch zone info from controller
 	zones, err := s.client.ListZones(ctx)
 	if err != nil {
-		s.recordZoneSyncFailure(zoneName, time.Now(), err)
+		if s.client.config.Site == "" || s.GetZoneState(zoneName) != nil {
+			s.recordZoneSyncFailure(zoneName, time.Now(), err)
+		}
 		return fmt.Errorf("failed to list zones: %w", err)
 	}
 	if err := validateControllerZoneList(zones); err != nil {
@@ -658,7 +686,9 @@ func (s *Syncer) SyncZone(ctx context.Context, zoneName string) error {
 	}
 
 	if targetZone == nil {
-		s.recordZoneSyncFailure(zoneName, time.Now(), nil)
+		if s.client.config.Site == "" || s.GetZoneState(zoneName) != nil {
+			s.recordZoneSyncFailure(zoneName, time.Now(), nil)
+		}
 		return fmt.Errorf("zone not found: %s", zoneName)
 	}
 
@@ -670,7 +700,7 @@ func (s *Syncer) SyncZone(ctx context.Context, zoneName string) error {
 	now := time.Now()
 	s.recordZoneSyncSuccess(targetZone.Name, now, false)
 	// A single-zone refresh cannot renew the offline window for other zones.
-	if s.config.MaxOfflineDuration == 0 {
+	if s.config.MaxOfflineDuration == 0 && s.client.config.Site == "" {
 		s.recordSyncSuccess(now)
 	}
 	return nil

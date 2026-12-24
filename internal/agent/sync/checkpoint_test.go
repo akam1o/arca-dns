@@ -84,6 +84,21 @@ func TestOfflineCheckpointLifecycle(t *testing.T) {
 	require.NotContains(t, string(original), key)
 	require.Equal(t, 1, reloads)
 	last := first.GetLastSuccessTime()
+	scoped := newAgent()
+	scoped.client.config.Site, scoped.client.config.NodeID = "east", "one"
+	_, err = scoped.loadCheckpoint(last)
+	require.ErrorContains(t, err, "assignment identity mismatch")
+	first.client.config.Site, first.client.config.NodeID = "east", "one"
+	first.assignmentRevision = "r1"
+	require.NoError(t, first.saveCheckpoint())
+	cp, err := scoped.loadCheckpoint(last)
+	require.NoError(t, err)
+	require.Equal(t, "r1", cp.AssignmentRevision)
+	scoped.client.config.NodeID = "two"
+	_, err = scoped.loadCheckpoint(last)
+	require.ErrorContains(t, err, "assignment identity mismatch")
+	first.client.config.Site, first.client.config.NodeID, first.assignmentRevision = "", "", ""
+	require.NoError(t, os.WriteFile(path, original, 0600))
 	_, err = first.loadCheckpoint(last.Add(time.Hour))
 	require.Error(t, err)
 	_, err = first.loadCheckpoint(last.Add(-time.Second))
