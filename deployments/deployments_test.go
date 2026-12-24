@@ -41,7 +41,7 @@ func TestEdgeAgentHostAccess(t *testing.T) {
 		t.Fatal("expected one host-network agent on opted-in nodes, manual replacement and no API token")
 	}
 	paths := map[string]bool{
-		"/etc/arca-edge/agent.yaml": true, "/run/frr/bgpd.vty": true, "/run/nsd": true,
+		"/etc/arca-edge/agent.yaml": true, "/run/frr": true, "/run/nsd": true,
 		"/var/lib/nsd/zones": false, "/etc/nsd/arca": false, "/var/lib/arca-agent-maintenance": false,
 	}
 	mounts := make(map[string]bool)
@@ -52,8 +52,8 @@ func TestEdgeAgentHostAccess(t *testing.T) {
 		want, known := paths[v.Host.Path]
 		got, mounted := mounts[v.Name]
 		validType := v.Host.Type == "Directory" || v.Host.Type == "File"
-		if v.Host.Path == "/run/frr/bgpd.vty" {
-			validType = v.Host.Type == "Socket"
+		if v.Host.Path == "/run/frr" && v.Host.Type != "Directory" {
+			validType = false
 		}
 		if !known || !mounted || got != want || !validType {
 			t.Errorf("unexpected host access: %+v readOnly=%v", v, got)

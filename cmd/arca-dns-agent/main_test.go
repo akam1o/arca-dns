@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -373,6 +374,50 @@ func TestStatusRouter_ExposesBIRDConfigFallback(t *testing.T) {
 	if !strings.Contains(metrics, "arca_dns_agent_bird_config_last_attempt_timestamp_seconds 123") {
 		t.Fatalf("GET /metrics missing BIRD config attempt timestamp:\n%s", metrics)
 	}
+}
+
+type toggleRouteStatus struct {
+	announced   bool
+	unconfirmed bool
+}
+
+func (r *toggleRouteStatus) IsAnnounced() bool         { return r.announced }
+func (r *toggleRouteStatus) LastChangeTime() time.Time { return time.Time{} }
+func (r *toggleRouteStatus) Unconfirmed() bool         { return r.unconfirmed }
+
+func TestStatusRouter_ReevaluatesBGPControlStatusPerRequest(t *testing.T) {
+	logger := zap.NewNop()
+	cfg := &config.AgentConfig{Metrics: config.MetricsConfig{Enabled: true, Path: "/metrics"}}
+	syncer := zonesync.NewSyncer(nil, nil, config.SyncConfig{MaxStaleness: time.Hour}, logger)
+	checker := health.NewCheckerWithOptions(config.HealthConfig{QueryTimeout: time.Millisecond}, health.CheckerOptions{}, logger)
+	routes := &toggleRouteStatus{announced: true}
+	router := newStatusServer(cfg, syncer, checker, routes, nil, birdConfigRuntimeStatus{}, logger).Handler
+
+	check := func(wantStatus string, wantAnnounced any, wantMetric int) {
+		t.Helper()
+		resp := httptest.NewRecorder()
+		router.ServeHTTP(resp, httptest.NewRequest(http.MethodGet, "/status", nil))
+		var body map[string]any
+		if err := json.Unmarshal(resp.Body.Bytes(), &body); err != nil {
+			t.Fatal(err)
+		}
+		if body["bgp_control_status"] != wantStatus || body["bgp_announced"] != wantAnnounced {
+			t.Fatalf("status=%v announced=%v, want %s %v", body["bgp_control_status"], body["bgp_announced"], wantStatus, wantAnnounced)
+		}
+		resp = httptest.NewRecorder()
+		router.ServeHTTP(resp, httptest.NewRequest(http.MethodGet, "/metrics", nil))
+		want := fmt.Sprintf("arca_dns_agent_bgp_routes_announced %d\n", wantMetric)
+		if !strings.Contains(resp.Body.String(), want) {
+			t.Fatalf("metrics missing %q:\n%s", want, resp.Body.String())
+		}
+	}
+
+	check(bgpControlStatusActive, true, 1)
+	routes.unconfirmed = true
+	check(bgpControlStatusUnknown, nil, -1)
+	routes.unconfirmed = false
+	routes.announced = false
+	check(bgpControlStatusActive, false, 0)
 }
 
 func TestNewStatusServer_HasTimeouts(t *testing.T) {

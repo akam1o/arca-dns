@@ -9,6 +9,7 @@ Primary targets:
 - `deployments/compose/`: Docker Compose examples
 - `deployments/kubernetes/`: controller manifests and an [edge agent DaemonSet](kubernetes/agent/README.md)
 - `deployments/docker/`: Dockerfiles used to build controller and agent images
+- `deployments/monitoring/`: [Prometheus rules, alert tests, scrape example and Grafana dashboard](monitoring/README.md): Dockerfiles used to build controller and agent images
 
 See the full deployment guide:
 

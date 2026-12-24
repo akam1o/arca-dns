@@ -315,3 +315,95 @@ the release was applied but the route is still absent. Start NSD and wait for
 and require `check both` before cleanup. On 2026-12-24 each single-site check
 returned 32 UDP and 32 TCP answers from the remaining site. These checks sample
 traffic after convergence.
+
+## v0.10.0 routing reliability and observability lab
+
+On 2026-12-24/25 we created five fresh Debian 13 and AlmaLinux 10.3 guests
+on Proxmox `pve01` (`192.168.1.11`, VM IDs 140–144) and built a local
+`0.9.1-next` snapshot from the `feature/v0.10-reliability` branch:
+
+| VM | Address | Role |
+| --- | --- | --- |
+| 140 `arca-v10-ctrl` | `192.168.1.217` | controller, Prometheus, host FRR receiver (AS 64513, BFD) |
+| 141 `arca-v10-deb` | `192.168.1.193` | Debian 13, systemd FRR 10.3 then BIRD 2.17.6 site1 |
+| 142 `arca-v10-rpm` | `192.168.1.74` | AlmaLinux 10.3 SELinux enforcing, systemd FRR 10.6.1 then BIRD 3.4.1 site2 |
+| 143 `arca-v10-k3s1` | `192.168.1.198` | Debian 13, K3s v1.37.4+k3s1 server, host NSD 4.12.0 and FRR 10.3 |
+| 144 `arca-v10-k3s2` | `192.168.1.179` | Debian 13, K3s v1.37.4+k3s1 agent, host NSD 4.12.0 and FRR 10.3 |
+
+The controller used authenticated API keys per node, node reporting,
+three zones (`lab.test.`, `v4.test.`, `v6.test.`), per-prefix policies
+requiring the shared zone plus the family-specific zone, and Prometheus
+scraping the controller and all four agents with bearer tokens. The
+Kubernetes agent used the updated `/run/frr` directory mount with the
+host NSD and FRR VTY group GIDs.
+
+### Systemd FRR daemon restarts
+
+On `arca-v10-deb` we stopped `bgpd`, `bfdd` and `zebra` separately while
+comparing local `/status`, `/metrics`, DNS and the receiver's BGP table:
+
+- `bgpd` SIGKILL: the VTY socket inode changed; agent reported
+  `bgp_control_status: unknown` and `bgp_announced: null` while the daemon
+  was down, then returned to `active` and restored both `network`
+  statements. The receiver lost and regained the site's IPv4 and IPv6 paths;
+  local NSD kept answering `192.0.2.80`.
+- `bfdd` SIGKILL: `frr_daemon_up{daemon="bfdd"}` became 0, BFD and BGP peer
+  metrics became 0, the receiver withdrew both paths and recovered in about
+  7 seconds; BFD returned up with BGP.
+- `zebra` SIGKILL: the zebra metric became 0, then the BGP peer metric went
+  to 0 and the receiver dropped both paths for about 5–6 seconds after the
+  daemon returned; BFD recovered. The agent's managed network statements
+  remained in bgpd.
+
+### K3s FRR recovery and alerts
+
+On `arca-v10-k3s1` we restarted `bgpd` through `watchfrr.sh`. The Pod name,
+UID and container ID stayed unchanged with `restartCount: 0`, the VTY socket
+inode changed from 2958 to 3118, and the receiver lost and regained that
+node's IPv4 and IPv6 paths in about 6 seconds. Local UDP DNS continued
+returning `192.0.2.80` throughout. Stopping `frr` for 45 seconds on the same
+node produced firing alerts for `ArcaDNSFRRDaemonDown` (`bgpd`, `bfdd`,
+`zebra`), `ArcaDNSBGPPeerDown`, `ArcaDNSBFDPeerDown` and
+`ArcaDNSBGPControlUnknown`; starting `frr` cleared all of them and restored
+the routes.
+
+### Dual-stack Anycast through ECMP
+
+The sites were switched to BIRD with separate IPv4 and IPv6 BGP sessions over
+WireGuard and per-prefix static protocols. `ecmp.sh check both` verified
+IPv4 `192.0.2.53` and IPv6 `2001:db8::53` over UDP and TCP (32 queries each,
+both site NSIDs). Deleting `v6.test.` withdrew only `2001:db8::53/128` on
+both sites while IPv4 kept answering; recreating it restored IPv6. Deleting
+`v4.test.` withdrew only IPv4 while IPv6 answered 8/8 NOERROR with both
+site NSIDs; recreating it restored IPv4.
+
+With `sample_ecmp.py` running for 25 seconds on the controller and pausing
+VM 142 for about 6 seconds from Proxmox:
+
+| Scenario | v4/udp failures | v4/tcp failures | v6/udp failures | v6/tcp failures | First single-path route |
+| --- | ---: | ---: | ---: | ---: | --- |
+| BGP only | 12/119 | 14/119 | 6/119 | 11/119 | 15:58:12.5 v4, 15:58:13.3 v6 (~6–7 s after suspend start) |
+| BGP with BFD | 2/119 | 0/119 | 0/119 | 1/119 | 15:58:55.7 (~0.5 s after suspend command returned) |
+
+BFD sessions were Up for both IPv4 and IPv6 neighbors. After resume, BFD
+returned Up in about 4 seconds but BIRD's BGP error backoff kept the sessions
+Idle for about 53–57 seconds before both paths returned; this is BIRD's own
+retry behaviour, not the agent.
+
+### Monitoring
+
+`promtool check rules` accepted 15 rules and
+`promtool test rules arca-dns-rules.test.yaml` passed firing and clearing
+cases for all 15 alerts (controller down/latency, sync staleness/failures,
+SOA divergence, signature/offline deadlines, expired offline data, DNS
+health, FRR daemons, BGP peers/sessions/routes and BFD peers). In the live
+lab, Prometheus scraped the controller and all four agents successfully.
+Stopping NSD on `arca-v10-deb` fired `ArcaDNSDNSUnhealthy` and
+`ArcaDNSBGPRouteWithdrawn` (and made `ArcaDNSHealthCheckFailing` pending);
+starting NSD cleared them. The FRR stop test above also verified live
+BGP/BFD alert firing and clearing. Stopping the controller for 151 seconds
+fired `ArcaDNSControllerDown` and `ArcaDNSSyncStale` on all four agents
+while `ecmp.sh check both` still passed (both sites kept advertising within
+the offline budget); starting the controller cleared all alerts. The
+longer 5-minute alerts (SOA divergence, health check failure) and deadline
+thresholds were covered by the promtool firing/clearing tests.

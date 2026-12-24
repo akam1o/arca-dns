@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -226,6 +227,11 @@ func CountZones(ctx context.Context, store backend.ZoneStore) (int, error) {
 }
 
 func (m *ControllerMetrics) Render(zonesTotal int) string {
+	return m.RenderWithZoneSerials(zonesTotal, nil)
+}
+
+// RenderWithZoneSerials renders metrics including current SOA serials per zone.
+func (m *ControllerMetrics) RenderWithZoneSerials(zonesTotal int, zoneSerials map[string]uint32) string {
 	// Snapshot under lock to keep exposition consistent.
 	m.mu.Lock()
 	apiRequests := make(map[apiKey]uint64, len(m.apiRequests))
@@ -288,6 +294,20 @@ func (m *ControllerMetrics) Render(zonesTotal int) string {
 	b.WriteString("# HELP zones_total Current number of zones.\n")
 	b.WriteString("# TYPE zones_total gauge\n")
 	b.WriteString(fmt.Sprintf("zones_total %d\n", zonesTotal))
+
+	if len(zoneSerials) > 0 {
+		b.WriteString("# HELP arca_dns_zone_soa_serial Current SOA serial per zone.\n")
+		b.WriteString("# TYPE arca_dns_zone_soa_serial gauge\n")
+		names := make([]string, 0, len(zoneSerials))
+		for name := range zoneSerials {
+			names = append(names, name)
+		}
+		sort.Strings(names)
+		for _, name := range names {
+			labelSet := promtext.FormatLabels(promtext.Label{Name: "zone", Value: name})
+			b.WriteString(fmt.Sprintf("arca_dns_zone_soa_serial{%s} %d\n", labelSet, zoneSerials[name]))
+		}
+	}
 
 	b.WriteString("# HELP dnssec_signing_duration_seconds DNSSEC signing duration histogram.\n")
 	b.WriteString("# TYPE dnssec_signing_duration_seconds histogram\n")

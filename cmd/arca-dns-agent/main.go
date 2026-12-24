@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
+	"path/filepath"
 	"sort"
 	"strings"
 	"sync"
@@ -900,13 +901,17 @@ func newStatusRouter(cfg *config.AgentConfig, syncer *zonesync.Syncer, checker *
 	router.Use(gin.Recovery())
 	statusAuth := statusAuthMiddleware(cfg.Metrics.AuthToken)
 	birdConfigStatus = birdConfigStatus.normalized()
-	bgpStatus := bgpControlStatus(cfg, routeCtrl, birdConfigStatus)
+	var frrStatus *frr.StatusCollector
+	if cfg.Routing.Enabled && cfg.Routing.Backend == "frr" && strings.TrimSpace(cfg.Routing.SocketPath) != "" {
+		frrStatus = frr.NewStatusCollector(filepath.Dir(cfg.Routing.SocketPath), cfg.Routing.CommandTimeout)
+	}
 
 	// Status endpoint
 	router.GET("/status", statusAuth, func(c *gin.Context) {
 		zoneStates := syncer.GetAllZoneStates()
 		healthStatus := checker.CheckHealth(c.Request.Context())
 		failed, restored := syncer.FailureCounts()
+		bgpStatus := bgpControlStatus(cfg, routeCtrl, birdConfigStatus)
 
 		status := gin.H{
 			"status":             "running",
@@ -932,11 +937,11 @@ func newStatusRouter(cfg *config.AgentConfig, syncer *zonesync.Syncer, checker *
 			},
 			"bgp_control_status": bgpStatus,
 			"bgp_announced": func() any {
-				if routeCtrl != nil {
-					return routeCtrl.IsAnnounced()
-				}
 				if bgpStatus == bgpControlStatusUnknown {
 					return nil
+				}
+				if routeCtrl != nil {
+					return routeCtrl.IsAnnounced()
 				}
 				return false
 			}(),
@@ -1007,6 +1012,7 @@ func newStatusRouter(cfg *config.AgentConfig, syncer *zonesync.Syncer, checker *
 
 	// Metrics endpoint (Prometheus format)
 	router.GET(metricPath(cfg.Metrics.Path), statusAuth, func(c *gin.Context) {
+		bgpStatus := bgpControlStatus(cfg, routeCtrl, birdConfigStatus)
 		var sb strings.Builder
 
 		sb.WriteString("# arca-dns agent metrics\n")
@@ -1047,6 +1053,24 @@ func newStatusRouter(cfg *config.AgentConfig, syncer *zonesync.Syncer, checker *
 			sb.WriteString("# TYPE arca_dns_agent_rrsig_expiration_timestamp_seconds gauge\n")
 			fmt.Fprintf(&sb, "arca_dns_agent_rrsig_expiration_timestamp_seconds %d\n", expiry.Unix())
 		}
+		if deadline := syncer.DataDeadline(); !deadline.IsZero() {
+			sb.WriteString("\n# HELP arca_dns_agent_data_deadline_timestamp_seconds Unix timestamp when verified offline data stops being valid.\n")
+			sb.WriteString("# TYPE arca_dns_agent_data_deadline_timestamp_seconds gauge\n")
+			fmt.Fprintf(&sb, "arca_dns_agent_data_deadline_timestamp_seconds %d\n", deadline.Unix())
+		}
+		if _, serials := syncer.ReportSerials(); len(serials) > 0 {
+			sb.WriteString("\n# HELP arca_dns_agent_zone_soa_serial Applied SOA serial per zone.\n")
+			sb.WriteString("# TYPE arca_dns_agent_zone_soa_serial gauge\n")
+			names := make([]string, 0, len(serials))
+			for name := range serials {
+				names = append(names, name)
+			}
+			sort.Strings(names)
+			for _, name := range names {
+				labelSet := promtext.FormatLabels(promtext.Label{Name: "zone", Value: name})
+				fmt.Fprintf(&sb, "arca_dns_agent_zone_soa_serial{%s} %d\n", labelSet, serials[name])
+			}
+		}
 		sb.WriteString("\n# HELP arca_dns_agent_health_status Overall health status (1=healthy, 0=unhealthy).\n")
 		sb.WriteString("# TYPE arca_dns_agent_health_status gauge\n")
 		sb.WriteString(fmt.Sprintf("arca_dns_agent_health_status %d\n", boolToInt(healthStatus.Healthy)))
@@ -1078,7 +1102,11 @@ func newStatusRouter(cfg *config.AgentConfig, syncer *zonesync.Syncer, checker *
 
 			sb.WriteString("\n# HELP arca_dns_agent_bgp_routes_announced Whether routes are currently announced (1=announced, 0=withdrawn, -1=unknown).\n")
 			sb.WriteString("# TYPE arca_dns_agent_bgp_routes_announced gauge\n")
-			sb.WriteString(fmt.Sprintf("arca_dns_agent_bgp_routes_announced %d\n", boolToInt(routeCtrl.IsAnnounced())))
+			if bgpStatus == bgpControlStatusUnknown {
+				sb.WriteString("arca_dns_agent_bgp_routes_announced -1\n")
+			} else {
+				sb.WriteString(fmt.Sprintf("arca_dns_agent_bgp_routes_announced %d\n", boolToInt(routeCtrl.IsAnnounced())))
+			}
 			if prefixes, ok := routeCtrl.(*bird.PrefixLoop); ok {
 				sb.WriteString("# HELP arca_dns_agent_bgp_prefix_announced Local route enabled by prefix.\n")
 				sb.WriteString("# TYPE arca_dns_agent_bgp_prefix_announced gauge\n")
@@ -1128,6 +1156,46 @@ func newStatusRouter(cfg *config.AgentConfig, syncer *zonesync.Syncer, checker *
 			sb.WriteString("arca_dns_agent_bird_config_last_success_timestamp_seconds 0\n")
 		} else {
 			sb.WriteString(fmt.Sprintf("arca_dns_agent_bird_config_last_success_timestamp_seconds %d\n", birdConfigStatus.LastSuccess.Unix()))
+		}
+
+		if frrStatus != nil {
+			runtime := frrStatus.Collect(c.Request.Context())
+			sb.WriteString("\n# HELP arca_dns_agent_frr_daemon_up FRR daemon reachable through its local VTY socket (1/0).\n")
+			sb.WriteString("# TYPE arca_dns_agent_frr_daemon_up gauge\n")
+			for _, daemon := range []string{"bgpd", "bfdd", "zebra"} {
+				labelSet := promtext.FormatLabels(promtext.Label{Name: "daemon", Value: daemon})
+				fmt.Fprintf(&sb, "arca_dns_agent_frr_daemon_up{%s} %d\n", labelSet, boolToInt(runtime.Daemons[daemon]))
+			}
+			if len(runtime.BGPPeers) > 0 {
+				sb.WriteString("\n# HELP arca_dns_agent_bgp_peer_established BGP neighbor session established (1/0).\n")
+				sb.WriteString("# TYPE arca_dns_agent_bgp_peer_established gauge\n")
+				peers := make([]string, 0, len(runtime.BGPPeers))
+				for peer := range runtime.BGPPeers {
+					peers = append(peers, peer)
+				}
+				sort.Strings(peers)
+				for _, peer := range peers {
+					info := runtime.BGPPeers[peer]
+					labelSet := promtext.FormatLabels(
+						promtext.Label{Name: "peer", Value: peer},
+						promtext.Label{Name: "asn", Value: fmt.Sprintf("%d", info.RemoteAS)},
+					)
+					fmt.Fprintf(&sb, "arca_dns_agent_bgp_peer_established{%s} %d\n", labelSet, boolToInt(info.Established))
+				}
+			}
+			if len(runtime.BFDPeers) > 0 {
+				sb.WriteString("\n# HELP arca_dns_agent_bfd_peer_up BFD session with neighbor is up (1/0).\n")
+				sb.WriteString("# TYPE arca_dns_agent_bfd_peer_up gauge\n")
+				peers := make([]string, 0, len(runtime.BFDPeers))
+				for peer := range runtime.BFDPeers {
+					peers = append(peers, peer)
+				}
+				sort.Strings(peers)
+				for _, peer := range peers {
+					labelSet := promtext.FormatLabels(promtext.Label{Name: "peer", Value: peer})
+					fmt.Fprintf(&sb, "arca_dns_agent_bfd_peer_up{%s} %d\n", labelSet, boolToInt(runtime.BFDPeers[peer]))
+				}
+			}
 		}
 
 		// Append DNSTap Prometheus metrics if processor is available
@@ -1186,7 +1254,7 @@ func statusAuthTokenMatches(authHeader string, expected string) bool {
 }
 
 func bgpControlStatus(cfg *config.AgentConfig, routeCtrl routeStatus, birdConfigStatus birdConfigRuntimeStatus) string {
-	if p, ok := routeCtrl.(*bird.PrefixLoop); ok && p.Unconfirmed() {
+	if p, ok := routeCtrl.(interface{ Unconfirmed() bool }); ok && p.Unconfirmed() {
 		return bgpControlStatusUnknown
 	}
 	if routeCtrl != nil {

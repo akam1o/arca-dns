@@ -32,7 +32,10 @@ Both control sockets grant administrative access even on read-only mounts.
    files and policy. Create an empty include only on a fresh install.
    NSD must read the zones at the same path and traverse parent directories.
 3. Start NSD with local control at `/run/nsd/nsd.ctl`, FRR at
-   `/run/frr/bgpd.vty` (BIRD: `/run/bird/bird.ctl`). Replace `supplementalGroups` with the socket GIDs
+   `/run/frr/bgpd.vty` (BIRD: `/run/bird/bird.ctl`). The FRR volume mounts
+   `/run/frr` as a directory so the agent reconnects when `bgpd` recreates its
+   VTY socket; keep other files there inaccessible to the agent account.
+   Replace `supplementalGroups` with the socket GIDs
    (`stat -c %g`); use homogeneous nodes or disjoint selectors per GID pair.
    Restrict directory contents to these daemons. Verify host security policy
    allows access. The agent runs without capabilities, with a read-only root.
@@ -70,8 +73,11 @@ clears old announcements and checks local health and required zones.
 Release maintenance when healthy. Check `/ready`, `/status`, signed SOA,
 UDP/TCP answers and peer receipt before touching the next node. Offline
 recovery can serve while `/ready` returns 503; never use it as liveness.
-Replace the Pod whenever bgpd recreates its socket or a mounted directory changes.
-New nodes need their own config and initial sync. State stays on its node.
+Restarting `bgpd`, `bfdd` or `zebra` does not require replacing the Pod: the
+agent reconnects to the recreated VTY socket and restores its managed network
+statements on the next healthy cycle. Replace the Pod when a mounted directory
+is recreated or its configuration changes. New nodes need their own config and
+initial sync. State stays on its node.
 
 ## Planned handoff between nodes
 

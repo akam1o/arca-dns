@@ -125,9 +125,17 @@ func (h *Handler) Metrics(c *gin.Context) {
 		h.logger.Warn("Failed to count zones for metrics", zap.Error(err))
 		zonesTotal = 0
 	}
+	zoneSerials := map[string]uint32{}
+	if zones, listErr := h.store.ListZones(ctx, backend.ListOptions{}); listErr != nil {
+		h.logger.Warn("Failed to list zones for metrics", zap.Error(listErr))
+	} else {
+		for _, zone := range zones {
+			zoneSerials[zone.Name] = zone.SOA.Serial
+		}
+	}
 
 	c.Header("Content-Type", "text/plain; version=0.0.4; charset=utf-8")
-	c.String(http.StatusOK, h.metrics.Render(zonesTotal))
+	c.String(http.StatusOK, h.metrics.RenderWithZoneSerials(zonesTotal, zoneSerials))
 }
 
 // CreateZone handles POST /api/v1/zones

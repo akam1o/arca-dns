@@ -49,6 +49,7 @@ loopback 以外の `observability.listen` は config validation でこの token 
 - `api_requests_total`: method/path/status 別の API リクエスト数
 - `api_request_duration_seconds`: API レイテンシのヒストグラム
 - `zones_total`: 現在のゾーン数
+- `arca_dns_zone_soa_serial{zone="..."}`: スクレイプ時のゾーン別 SOA シリアル
 - `dnssec_signing_duration_seconds`: DNSSEC 署名のレイテンシ
 - `backend_operations_total`: backend 操作数（type/status 別）
 
@@ -63,12 +64,20 @@ loopback 以外の `observability.listen` は config validation でこの token 
 - `arca_dns_agent_dns_healthy`: 同期状態から独立したローカル DNS チェックの結果（1/0）
 - `arca_dns_agent_health_check_status{type="data"}`: オフライン時の経路広告期限チェック（1/0、有効化時のみ）
 - `arca_dns_agent_rrsig_expiration_timestamp_seconds`: 追跡中の最も早い署名期限（なければ省略）。残り 24 時間未満を通知する PromQL 例: `arca_dns_agent_rrsig_expiration_timestamp_seconds - time() < 86400`
+- `arca_dns_agent_data_deadline_timestamp_seconds`: オフライン時の経路広告期限（オフライン制御無効時は省略）
+- `arca_dns_agent_zone_soa_serial{zone="..."}`: ゾーン別の適用済み SOA シリアル
 - `arca_dns_agent_sync_last_success_timestamp_seconds`: 最終同期成功時刻（unix; 無ければ 0）
 - `arca_dns_agent_health_status`: 全体ヘルス（1/0）
 - `arca_dns_agent_health_check_status{type=...}`: チェック種別ごとのヘルス（1/0）
 - `arca_dns_agent_bgp_enabled`: BGP 制御が有効か（1/0）
-- `arca_dns_agent_bgp_routes_announced`: 現在 announce 中か（1/0）
+- `arca_dns_agent_bgp_routes_announced`: 現在 announce 中か（1=announce, 0=撤回, -1=不明）
 - `arca_dns_agent_bgp_last_change_timestamp_seconds`: 最終ルート状態変更時刻（unix; 無ければ省略）
+- `arca_dns_agent_frr_daemon_up{daemon="bgpd|bfdd|zebra"}`: ローカル VTY ソケットで応答する FRR デーモン（1/0）
+- `arca_dns_agent_bgp_peer_established{peer="...",asn="..."}`: BGP 対向セッション状態（1/0）
+- `arca_dns_agent_bfd_peer_up{peer="..."}`: BFD セッション状態（1/0）
+
+Prometheus ルール、Grafana ダッシュボード、アラート単体テストは
+[`deployments/monitoring`](../deployments/monitoring/README.ja.md) にあります。
 
 [通信断時の経路広告継続](architecture.ja.md#障害シナリオ)を有効にした場合は、
 全体ヘルスとは別に `arca_dns_agent_sync_stale == 1` を監視します。`/status` には
@@ -761,25 +770,14 @@ curl -H "X-API-Key: $ARCA_DNS_AGENT_API_KEY" \
 
 ### 推奨 Prometheus アラート
 
-```yaml
-groups:
-- name: arca-dns
-  rules:
-  # Controller alerts
-  - alert: ControllerDown
-    expr: up{job="arca-dns-controller"} == 0
-    for: 1m
+同期の stale、SOA 不一致、署名・オフライン期限、DNS 障害、FRR デーモン停止、
+BGP・BFD 対向断を扱うルールを
+[`deployments/monitoring/prometheus/arca-dns-rules.yaml`](../deployments/monitoring/prometheus/arca-dns-rules.yaml)
+に公開しています。スクレイプ設定例と
+[Grafana ダッシュボード](../deployments/monitoring/grafana/arca-dns-dashboard.json)
+も同じディレクトリにあります。変更時は次で検証します。
 
-  - alert: HighAPILatency
-    expr: histogram_quantile(0.95, api_request_duration_seconds) > 1
-    for: 5m
-
-  # Agent alerts
-  - alert: ZoneSyncFailed
-    expr: arca_dns_agent_sync_has_success == 0
-    for: 5m
-
-  - alert: HealthCheckFailing
-    expr: arca_dns_agent_health_status == 0
-    for: 2m
+```sh
+promtool check rules deployments/monitoring/prometheus/arca-dns-rules.yaml
+cd deployments/monitoring/prometheus && promtool test rules arca-dns-rules.test.yaml
 ```

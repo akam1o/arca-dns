@@ -50,7 +50,7 @@ spec:
           volumeMounts:
             - {name: config, mountPath: /etc/arca-dns/agent.yaml, readOnly: true}
             - {name: nsd, mountPath: /run/nsd, readOnly: true}
-            - {name: routing, mountPath: /run/frr/bgpd.vty, readOnly: true}
+            - {name: routing, mountPath: /run/frr, readOnly: true}
             - {name: zones, mountPath: /var/lib/nsd/zones}
             - {name: include, mountPath: /etc/nsd/arca}
             - {name: maintenance, mountPath: /var/lib/arca-agent-maintenance}
@@ -60,7 +60,7 @@ spec:
         - name: nsd
           hostPath: {path: /run/nsd, type: Directory}
         - name: routing
-          hostPath: {path: /run/frr/bgpd.vty, type: Socket}
+          hostPath: {path: /run/frr, type: Directory}
         - name: zones
           hostPath: {path: /var/lib/nsd/zones, type: Directory}
         - name: include

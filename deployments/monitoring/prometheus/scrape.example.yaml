@@ -1,0 +1,20 @@
+# Example scrape configuration. Replace targets and tokens before use.
+# Controller metrics require Authorization: Bearer <observability.auth_token>
+# when observability.auth_token is configured.
+scrape_configs:
+  - job_name: arca-dns-controller
+    metrics_path: /metrics
+    static_configs:
+      - targets: ["192.0.2.10:9053"]
+    # authorization:
+    #   credentials: REPLACE_WITH_OBSERVABILITY_TOKEN
+
+  - job_name: arca-dns-agent
+    metrics_path: /metrics
+    static_configs:
+      - targets: ["192.0.2.11:9090", "192.0.2.12:9090"]
+    # authorization:
+    #   credentials: REPLACE_WITH_STATUS_AUTH_TOKEN
+
+rule_files:
+  - arca-dns-rules.yaml

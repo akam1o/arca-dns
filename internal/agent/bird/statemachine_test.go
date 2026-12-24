@@ -111,6 +111,48 @@ func TestControlLoop_DoesNotDebounceWithdrawAfterNoopAnnounce(t *testing.T) {
 	}
 }
 
+type reconcileRouteControl struct {
+	announced  bool
+	announces  int
+	withdraws  int
+	changed    bool
+	lastChange time.Time
+}
+
+func (r *reconcileRouteControl) AnnounceRoutesChanged(context.Context) (bool, error) {
+	r.announces++
+	if r.changed {
+		r.announced = true
+	}
+	return r.changed, nil
+}
+func (r *reconcileRouteControl) WithdrawRoutesChanged(context.Context) (bool, error) {
+	r.withdraws++
+	r.announced = false
+	return true, nil
+}
+func (r *reconcileRouteControl) ForceWithdrawRoutes(context.Context) error { return nil }
+func (r *reconcileRouteControl) IsAnnounced() bool                         { return r.announced }
+func (r *reconcileRouteControl) LastChangeTime() time.Time                 { return r.lastChange }
+
+func TestControlLoop_ReconcilesAnnouncedRouteDuringDebounce(t *testing.T) {
+	routes := &reconcileRouteControl{announced: true, changed: true}
+	stateMachine := NewStateMachine(StateMachineConfig{
+		FailureThreshold:  1,
+		RecoveryThreshold: 1,
+		MinStateDuration:  time.Hour,
+	}, zap.NewNop())
+	controlLoop := NewControlLoop(stateMachine, routes, zap.NewNop())
+
+	// Simulate a prior route change so the state machine debounces transitions.
+	stateMachine.MarkRouteChanged()
+	controlLoop.processSignal(context.Background(), HealthSignal{Reason: "healthy"})
+
+	if routes.announces != 1 || routes.withdraws != 0 {
+		t.Fatalf("announces=%d withdraws=%d, want 1/0", routes.announces, routes.withdraws)
+	}
+}
+
 func TestControlLoop_WithdrawsWhenSignalChannelCloses(t *testing.T) {
 	client := &recordingClient{}
 	manager := mustNewRouteManager(t, client, []string{"anycast_1"})

@@ -3,6 +3,7 @@ package metrics
 import (
 	"context"
 	"fmt"
+	"strings"
 	"sync"
 	"testing"
 
@@ -71,6 +72,18 @@ func TestControllerMetricsRenderEscapesPrometheusLabels(t *testing.T) {
 	require.Contains(t, rendered, `backend_operations_total{operation="sync\"op",status="bad\nstatus\\tail"} 1`)
 	require.Contains(t, rendered, `dnssec_signing_duration_seconds_bucket{status="signed\nok",le="+Inf"} 1`)
 	require.Contains(t, rendered, `dnssec_scheduler_resign_total{result="resign\"bad\\tail"} 1`)
+}
+
+func TestControllerMetricsRenderZoneSerials(t *testing.T) {
+	metrics := NewControllerMetrics()
+	rendered := metrics.RenderWithZoneSerials(2, map[string]uint32{
+		"b.example.": 2026122502,
+		"a.example.": 2026122501,
+	})
+	require.Contains(t, rendered, "zones_total 2\n")
+	require.Contains(t, rendered, "arca_dns_zone_soa_serial{zone=\"a.example.\"} 2026122501\n")
+	require.Contains(t, rendered, "arca_dns_zone_soa_serial{zone=\"b.example.\"} 2026122502\n")
+	require.Less(t, strings.Index(rendered, "a.example."), strings.Index(rendered, "b.example."))
 }
 
 func TestControllerMetricsRenderBackendErrorClassesAndLatency(t *testing.T) {

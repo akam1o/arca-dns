@@ -1,0 +1,264 @@
+rule_files:
+  - arca-dns-rules.yaml
+evaluation_interval: 1m
+
+tests:
+  - interval: 1m
+    name: sync stale fires and clears
+    input_series:
+      - series: 'arca_dns_agent_sync_stale{instance="agent1"}'
+        values: '1x6 0x6'
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: ArcaDNSSyncStale
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              instance: agent1
+            exp_annotations:
+              summary: "arca-dns agent sync is stale"
+              description: "agent1 has not completed a successful sync within max_staleness."
+      - eval_time: 10m
+        alertname: ArcaDNSSyncStale
+        exp_alerts: []
+
+  - interval: 1m
+    name: SOA divergence fires and clears
+    input_series:
+      - series: 'arca_dns_agent_zone_soa_serial{instance="agent1",zone="lab.test."}'
+        values: '2026122401x10 2026122402x10'
+      - series: 'arca_dns_zone_soa_serial{instance="controller",zone="lab.test."}'
+        values: '2026122402x20'
+    alert_rule_test:
+      - eval_time: 8m
+        alertname: ArcaDNSSOADivergence
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              instance: agent1
+              zone: lab.test.
+            exp_annotations:
+              summary: "arca-dns SOA serial differs from the controller"
+              description: "agent1 reports a different SOA serial for lab.test.."
+      - eval_time: 15m
+        alertname: ArcaDNSSOADivergence
+        exp_alerts: []
+
+  - interval: 1m
+    name: signature and offline deadlines
+    input_series:
+      - series: 'arca_dns_agent_rrsig_expiration_timestamp_seconds{instance="agent1"}'
+        values: '100000x15 100x15 100000x15'
+      - series: 'arca_dns_agent_data_deadline_timestamp_seconds{instance="agent1"}'
+        values: '100000x15 100x15 100000x15'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: ArcaDNSSignatureExpiringSoon
+        exp_alerts: []
+      - eval_time: 10m
+        alertname: ArcaDNSOfflineDeadlineApproaching
+        exp_alerts: []
+      - eval_time: 21m
+        alertname: ArcaDNSSignatureExpiringSoon
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              instance: agent1
+            exp_annotations:
+              summary: "arca-dns DNSSEC signature expires soon"
+              description: "agent1 has an RRSIG expiring in less than 24 hours."
+      - eval_time: 21m
+        alertname: ArcaDNSOfflineDeadlineApproaching
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              instance: agent1
+            exp_annotations:
+              summary: "arca-dns offline advertising deadline approaches"
+              description: "agent1 stops advertising verified data within 15 minutes."
+      - eval_time: 38m
+        alertname: ArcaDNSSignatureExpiringSoon
+        exp_alerts: []
+      - eval_time: 38m
+        alertname: ArcaDNSOfflineDeadlineApproaching
+        exp_alerts: []
+
+  - interval: 1m
+    name: DNS unhealthy fires and clears
+    input_series:
+      - series: 'arca_dns_agent_dns_healthy{instance="agent1"}'
+        values: '0x5 1x5'
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: ArcaDNSDNSUnhealthy
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              instance: agent1
+            exp_annotations:
+              summary: "arca-dns local DNS checks are failing"
+              description: "agent1 is failing local authoritative DNS checks."
+      - eval_time: 8m
+        alertname: ArcaDNSDNSUnhealthy
+        exp_alerts: []
+
+  - interval: 1m
+    name: FRR daemon and peer loss fire and clear
+    input_series:
+      - series: 'arca_dns_agent_frr_daemon_up{instance="agent1",daemon="bgpd"}'
+        values: '0x5 1x5'
+      - series: 'arca_dns_agent_bgp_peer_established{instance="agent1",peer="192.0.2.1",asn="64512"}'
+        values: '0x5 1x5'
+      - series: 'arca_dns_agent_bfd_peer_up{instance="agent1",peer="192.0.2.1"}'
+        values: '0x5 1x5'
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: ArcaDNSFRRDaemonDown
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              instance: agent1
+              daemon: bgpd
+            exp_annotations:
+              summary: "arca-dns FRR daemon is unreachable"
+              description: "agent1 cannot query bgpd through its VTY socket."
+      - eval_time: 3m
+        alertname: ArcaDNSBGPPeerDown
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              instance: agent1
+              peer: 192.0.2.1
+              asn: "64512"
+            exp_annotations:
+              summary: "arca-dns BGP peer is not Established"
+              description: "agent1 lost BGP session with 192.0.2.1 (AS 64512)."
+      - eval_time: 3m
+        alertname: ArcaDNSBFDPeerDown
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              instance: agent1
+              peer: 192.0.2.1
+            exp_annotations:
+              summary: "arca-dns BFD peer is down"
+              description: "agent1 lost BFD session with 192.0.2.1."
+      - eval_time: 8m
+        alertname: ArcaDNSFRRDaemonDown
+        exp_alerts: []
+      - eval_time: 8m
+        alertname: ArcaDNSBGPPeerDown
+        exp_alerts: []
+      - eval_time: 8m
+        alertname: ArcaDNSBFDPeerDown
+        exp_alerts: []
+
+  - interval: 1m
+    name: remaining controller and agent alerts
+    input_series:
+      - series: 'up{job="arca-dns-controller",instance="controller"}'
+        values: '0x4 1x4'
+      - series: 'api_request_duration_seconds_bucket{le="0.5"}'
+        values: '0+0x20 0x10'
+      - series: 'api_request_duration_seconds_bucket{le="2"}'
+        values: '0+60x20 1200x10'
+      - series: 'api_request_duration_seconds_bucket{le="+Inf"}'
+        values: '0+60x20 1200x10'
+      - series: 'arca_dns_agent_sync_failed_zones{instance="agent1"}'
+        values: '1x4 0x4'
+      - series: 'arca_dns_agent_data_deadline_timestamp_seconds{instance="agent1"}'
+        values: '100x4 100000x4'
+      - series: 'arca_dns_agent_health_status{instance="agent1"}'
+        values: '0x4 1x4'
+      - series: 'arca_dns_agent_bgp_control_status{instance="agent1",status="unknown"}'
+        values: '1x3 0x3'
+      - series: 'arca_dns_agent_bgp_enabled{instance="agent1"}'
+        values: '1x8'
+      - series: 'arca_dns_agent_bgp_routes_announced{instance="agent1"}'
+        values: '0x4 1x4'
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: ArcaDNSControllerDown
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              instance: controller
+              job: arca-dns-controller
+            exp_annotations:
+              summary: "arca-dns controller is down"
+              description: "controller has not been scraped successfully for 1 minute."
+      - eval_time: 7m
+        alertname: ArcaDNSControllerDown
+        exp_alerts: []
+      - eval_time: 12m
+        alertname: ArcaDNSHighAPILatency
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+            exp_annotations:
+              summary: "arca-dns controller API latency is high"
+              description: "p95 API latency is above 1 second for 5 minutes."
+      - eval_time: 27m
+        alertname: ArcaDNSHighAPILatency
+        exp_alerts: []
+      - eval_time: 4m
+        alertname: ArcaDNSSyncFailed
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              instance: agent1
+            exp_annotations:
+              summary: "arca-dns agent has failed zones"
+              description: "agent1 reports 1 failed zones."
+      - eval_time: 8m
+        alertname: ArcaDNSSyncFailed
+        exp_alerts: []
+      - eval_time: 3m
+        alertname: ArcaDNSOfflineDataExpired
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              instance: agent1
+            exp_annotations:
+              summary: "arca-dns verified offline data has expired"
+              description: "agent1 must not advertise until it completes an online sync."
+      - eval_time: 6m
+        alertname: ArcaDNSOfflineDataExpired
+        exp_alerts: []
+      - eval_time: 4m
+        alertname: ArcaDNSHealthCheckFailing
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              instance: agent1
+            exp_annotations:
+              summary: "arca-dns agent health check is failing"
+              description: "agent1 reports an unhealthy overall status."
+      - eval_time: 8m
+        alertname: ArcaDNSHealthCheckFailing
+        exp_alerts: []
+      - eval_time: 2m
+        alertname: ArcaDNSBGPControlUnknown
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              instance: agent1
+              status: unknown
+            exp_annotations:
+              summary: "arca-dns BGP control state is unknown"
+              description: "agent1 could not confirm its managed route state."
+      - eval_time: 5m
+        alertname: ArcaDNSBGPControlUnknown
+        exp_alerts: []
+      - eval_time: 3m
+        alertname: ArcaDNSBGPRouteWithdrawn
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              instance: agent1
+            exp_annotations:
+              summary: "arca-dns is not announcing its BGP routes"
+              description: "agent1 has BGP control enabled but no announced route."
+      - eval_time: 7m
+        alertname: ArcaDNSBGPRouteWithdrawn
+        exp_alerts: []

@@ -1,0 +1,145 @@
+groups:
+  - name: arca-dns-controller
+    rules:
+      - alert: ArcaDNSControllerDown
+        expr: up{job="arca-dns-controller"} == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "arca-dns controller is down"
+          description: "{{ $labels.instance }} has not been scraped successfully for 1 minute."
+
+      - alert: ArcaDNSHighAPILatency
+        expr: histogram_quantile(0.95, sum by (le) (rate(api_request_duration_seconds_bucket[5m]))) > 1
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "arca-dns controller API latency is high"
+          description: "p95 API latency is above 1 second for 5 minutes."
+
+  - name: arca-dns-sync
+    rules:
+      - alert: ArcaDNSSyncStale
+        expr: arca_dns_agent_sync_stale == 1
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: "arca-dns agent sync is stale"
+          description: "{{ $labels.instance }} has not completed a successful sync within max_staleness."
+
+      - alert: ArcaDNSSyncFailed
+        expr: arca_dns_agent_sync_failed_zones > 0
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: "arca-dns agent has failed zones"
+          description: "{{ $labels.instance }} reports {{ $value }} failed zones."
+
+      - alert: ArcaDNSSOADivergence
+        expr: arca_dns_agent_zone_soa_serial != on(zone) group_left() arca_dns_zone_soa_serial
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "arca-dns SOA serial differs from the controller"
+          description: "{{ $labels.instance }} reports a different SOA serial for {{ $labels.zone }}."
+
+  - name: arca-dns-deadlines
+    rules:
+      - alert: ArcaDNSSignatureExpiringSoon
+        expr: (arca_dns_agent_rrsig_expiration_timestamp_seconds - time()) < 86400
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "arca-dns DNSSEC signature expires soon"
+          description: "{{ $labels.instance }} has an RRSIG expiring in less than 24 hours."
+
+      - alert: ArcaDNSOfflineDeadlineApproaching
+        expr: (arca_dns_agent_data_deadline_timestamp_seconds - time()) < 900
+        for: 1m
+        labels:
+          severity: warning
+        annotations:
+          summary: "arca-dns offline advertising deadline approaches"
+          description: "{{ $labels.instance }} stops advertising verified data within 15 minutes."
+
+      - alert: ArcaDNSOfflineDataExpired
+        expr: arca_dns_agent_data_deadline_timestamp_seconds < time()
+        for: 30s
+        labels:
+          severity: critical
+        annotations:
+          summary: "arca-dns verified offline data has expired"
+          description: "{{ $labels.instance }} must not advertise until it completes an online sync."
+
+  - name: arca-dns-dns
+    rules:
+      - alert: ArcaDNSDNSUnhealthy
+        expr: arca_dns_agent_dns_healthy == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "arca-dns local DNS checks are failing"
+          description: "{{ $labels.instance }} is failing local authoritative DNS checks."
+
+      - alert: ArcaDNSHealthCheckFailing
+        expr: arca_dns_agent_health_status == 0
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: "arca-dns agent health check is failing"
+          description: "{{ $labels.instance }} reports an unhealthy overall status."
+
+  - name: arca-dns-routing
+    rules:
+      - alert: ArcaDNSFRRDaemonDown
+        expr: arca_dns_agent_frr_daemon_up == 0
+        for: 30s
+        labels:
+          severity: critical
+        annotations:
+          summary: "arca-dns FRR daemon is unreachable"
+          description: "{{ $labels.instance }} cannot query {{ $labels.daemon }} through its VTY socket."
+
+      - alert: ArcaDNSBGPPeerDown
+        expr: arca_dns_agent_bgp_peer_established == 0
+        for: 30s
+        labels:
+          severity: critical
+        annotations:
+          summary: "arca-dns BGP peer is not Established"
+          description: "{{ $labels.instance }} lost BGP session with {{ $labels.peer }} (AS {{ $labels.asn }})."
+
+      - alert: ArcaDNSBFDPeerDown
+        expr: arca_dns_agent_bfd_peer_up == 0
+        for: 10s
+        labels:
+          severity: critical
+        annotations:
+          summary: "arca-dns BFD peer is down"
+          description: "{{ $labels.instance }} lost BFD session with {{ $labels.peer }}."
+
+      - alert: ArcaDNSBGPControlUnknown
+        expr: arca_dns_agent_bgp_control_status{status="unknown"} == 1
+        for: 30s
+        labels:
+          severity: warning
+        annotations:
+          summary: "arca-dns BGP control state is unknown"
+          description: "{{ $labels.instance }} could not confirm its managed route state."
+
+      - alert: ArcaDNSBGPRouteWithdrawn
+        expr: arca_dns_agent_bgp_enabled == 1 and arca_dns_agent_bgp_routes_announced == 0
+        for: 1m
+        labels:
+          severity: warning
+        annotations:
+          summary: "arca-dns is not announcing its BGP routes"
+          description: "{{ $labels.instance }} has BGP control enabled but no announced route."

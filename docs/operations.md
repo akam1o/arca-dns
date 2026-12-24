@@ -48,6 +48,7 @@ requires that token during config validation.
 - `api_requests_total`: API request count by method, path, status
 - `api_request_duration_seconds`: API latency histogram
 - `zones_total`: Current number of zones
+- `arca_dns_zone_soa_serial{zone="..."}`: Current SOA serial per zone at scrape time
 - `dnssec_signing_duration_seconds`: DNSSEC signing latency
 - `backend_operations_total`: Backend operation count by type, status
 
@@ -62,12 +63,20 @@ requires that token during config validation.
 - `arca_dns_agent_dns_healthy`: Local DNS checks, independent of sync (1/0)
 - `arca_dns_agent_health_check_status{type="data"}`: Offline routing deadline check (1/0, opt-in)
 - `arca_dns_agent_rrsig_expiration_timestamp_seconds`: Earliest tracked signature expiry; omitted if none. Example PromQL alert: `arca_dns_agent_rrsig_expiration_timestamp_seconds - time() < 86400`
+- `arca_dns_agent_data_deadline_timestamp_seconds`: Offline advertising deadline; omitted when offline routing is disabled
+- `arca_dns_agent_zone_soa_serial{zone="..."}`: Applied SOA serial per zone
 - `arca_dns_agent_sync_last_success_timestamp_seconds`: Last successful sync time (unix timestamp; 0 if none)
 - `arca_dns_agent_health_status`: Overall health status (1/0)
 - `arca_dns_agent_health_check_status{type=...}`: Per-check health status (1/0)
 - `arca_dns_agent_bgp_enabled`: Whether BGP control is enabled (1/0)
-- `arca_dns_agent_bgp_routes_announced`: Whether routes are currently announced (1/0)
+- `arca_dns_agent_bgp_routes_announced`: Whether routes are currently announced (1=announced, 0=withdrawn, -1=unknown)
 - `arca_dns_agent_bgp_last_change_timestamp_seconds`: Last successful route state change (unix timestamp; omitted if never)
+- `arca_dns_agent_frr_daemon_up{daemon="bgpd|bfdd|zebra"}`: FRR daemon reachable through its local VTY socket (1/0)
+- `arca_dns_agent_bgp_peer_established{peer="...",asn="..."}`: BGP neighbor session state (1/0)
+- `arca_dns_agent_bfd_peer_up{peer="..."}`: BFD session state (1/0)
+
+Ready-to-use Prometheus rules, a Grafana dashboard and alert tests are in
+[`deployments/monitoring`](../deployments/monitoring/README.md).
 
 With the [offline routing policy](architecture.md#failure-scenarios), alert on
 `arca_dns_agent_sync_stale == 1` independently of overall health. `/status`
@@ -764,35 +773,16 @@ curl -H "X-API-Key: $ARCA_DNS_AGENT_API_KEY" \
 
 ### Recommended Prometheus Alerts
 
-```yaml
-groups:
-- name: arca-dns
-  rules:
-  # Controller alerts
-  - alert: ControllerDown
-    expr: up{job="arca-dns-controller"} == 0
-    for: 1m
+Use the maintained rules in
+[`deployments/monitoring/prometheus/arca-dns-rules.yaml`](../deployments/monitoring/prometheus/arca-dns-rules.yaml),
+the scrape example in the same directory and the
+[Grafana dashboard](../deployments/monitoring/grafana/arca-dns-dashboard.json).
+They cover sync staleness, SOA divergence, signature and offline deadlines,
+DNS health, FRR daemon loss and BGP/BFD peer loss. Validate changes with:
 
-  - alert: HighAPILatency
-    expr: histogram_quantile(0.95, api_request_duration_seconds) > 1
-    for: 5m
-
-  # Agent alerts
-  - alert: ZoneSyncFailed
-    expr: arca_dns_agent_sync_has_success == 0
-    for: 5m
-
-  - alert: HealthCheckFailing
-    expr: arca_dns_agent_health_status == 0
-    for: 2m
-
-  - alert: BGPRouteDown
-    expr: arca_dns_agent_bgp_enabled == 1 and arca_dns_agent_bgp_routes_announced == 0
-    for: 1m
-
-  - alert: HighDNSLatency
-    expr: histogram_quantile(0.95, dns_query_duration_seconds) > 0.1
-    for: 5m
+```sh
+promtool check rules deployments/monitoring/prometheus/arca-dns-rules.yaml
+cd deployments/monitoring/prometheus && promtool test rules arca-dns-rules.test.yaml
 ```
 
 ## Next Steps

@@ -122,6 +122,25 @@ func (cl *ControlLoop) processSignal(ctx context.Context, signal HealthSignal) {
 		}
 	}
 
+	// Reconcile a healthy announced route on every signal even while the
+	// state-machine debounce suppresses a transition. A restarted routing
+	// daemon can lose its runtime configuration without changing DNS health.
+	if !shouldAnnounce && !shouldWithdraw && cl.routeManager.IsAnnounced() {
+		if state := cl.stateMachine.GetState(); state == StateHealthy || state == StateDegraded {
+			changed, err := cl.routeManager.AnnounceRoutesChanged(ctx)
+			if err != nil {
+				cl.logger.Error("Failed to reconcile announced routes",
+					zap.Error(err),
+					zap.String("state", string(state)))
+			} else if changed {
+				cl.logger.Info("Routes announced",
+					zap.String("state", string(state)),
+					zap.String("reason", "reconciled after routing state change"))
+				cl.stateMachine.MarkRouteChanged()
+			}
+		}
+	}
+
 	// Log current status
 	if shouldAnnounce || shouldWithdraw {
 		stats := cl.stateMachine.GetStats()
