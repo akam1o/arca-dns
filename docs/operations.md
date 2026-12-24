@@ -75,6 +75,45 @@ reports `dns_healthy`, `is_stale` and, when enabled, `data_valid` and
 `data_deadline`. `/ready` checks sync readiness only. Using it to remove
 nodes from traffic would defeat the offline policy.
 
+### Offline restart
+
+To allow recovery after an agent restart during a controller outage, merge
+the following into a working NSD configuration. Keep the controller artifact
+verification keys configured. This feature is disabled by default.
+
+```yaml
+sync:
+  max_staleness: 5m
+  max_offline_duration: 1h
+  verify_checksums: true
+  verify_signatures: true
+  restore_on_start: true
+```
+
+1. Keep `nsd.zone_directory` on persistent storage with a single agent writer.
+   Keep the host clock synchronized. Start the agent online and confirm a full
+   sync created `.arca-dns-checkpoint.json` alongside the managed zone index.
+   The file contains authenticated metadata, not a copy of the zone files.
+2. On restart the agent withdraws managed routes before checking the controller.
+   If the initial list request exhausts retries on a transport outage or HTTP
+   5xx, it checks the controller identity, checkpoint authentication, zone index,
+   files, artifact signatures and deadlines. It validates all zones, reloads
+   services and checks each authoritative SOA serial before publishing state.
+   The normal DNS checks still gate advertising. HTTP 403 does not trigger recovery.
+3. Confirm `offline_restored: true` in `/status` or
+   `arca_dns_agent_offline_restored == 1`. `/ready` remains 503 until a clean
+   online sync. The original sync times and RRSIG expirations still apply.
+   Verify SOA serials and routes on the receiving peer, then reconnect the
+   controller and confirm `offline_restored` returns to false.
+
+Recovery requires the entire checkpoint, including in per-prefix mode. A missing
+or invalid zone, retired verification key, increased offline limit or expired
+checkpoint requires online reconciliation. Updates invalidate the checkpoint
+before file replacement or deletion. A crash during an update can therefore
+require an online restart. Never restore an older directory snapshot to bypass
+these checks. Keep BIRD route sources disabled by default to avoid advertising
+before the agent takes control.
+
 ### Per-prefix routing
 
 Use this mode with an externally managed `bird.conf`. Configure one initially

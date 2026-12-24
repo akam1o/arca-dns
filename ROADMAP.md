@@ -56,6 +56,11 @@ Test expiry separately with a controlled clock.
 
 ## P1 — Make VM and bare-metal deployments reproducible
 
+**In progress:** [offline restart](docs/operations.md#offline-restart) is opt-in.
+Automated tests cover recovery, rejection of invalid state and reconnection.
+The [VM lab](deployments/lab/README.md) verified offline guest reboots on Debian
+13 and AlmaLinux 10.3. Cross-version upgrades and bare-metal testing remain open.
+
 - Publish a tested OS and package matrix for DEB/RPM + systemd. Document
   permissions, persistent paths, and NSD, optional Unbound, and BIRD setup.
 - Persist the last verified and successfully applied zone versions and the

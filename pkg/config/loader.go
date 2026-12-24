@@ -913,6 +913,9 @@ func ValidateAgentConfig(cfg *AgentConfig) error {
 	if err := validateAgentSyncConfig(&cfg.Sync); err != nil {
 		return err
 	}
+	if cfg.Sync.RestoreOnStart && !cfg.NSD.Enabled {
+		return fmt.Errorf("sync.restore_on_start requires nsd.enabled")
+	}
 	if err := validateAgentDNSTapConfig(&cfg.DNSTap); err != nil {
 		return err
 	}
@@ -1146,6 +1149,9 @@ func validateAgentSyncConfig(cfg *SyncConfig) error {
 	}
 	if cfg.MaxOfflineDuration != 0 && cfg.MaxOfflineDuration <= cfg.MaxStaleness {
 		return fmt.Errorf("invalid sync.max_offline_duration: must be zero or greater than sync.max_staleness")
+	}
+	if cfg.RestoreOnStart && (cfg.MaxOfflineDuration <= 0 || !cfg.VerifyChecksums || !cfg.VerifySignatures) {
+		return fmt.Errorf("sync.restore_on_start requires max_offline_duration, verify_checksums and verify_signatures")
 	}
 	if cfg.Jitter < 0 {
 		return fmt.Errorf("invalid sync.jitter: must be non-negative")

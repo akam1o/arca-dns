@@ -1763,6 +1763,22 @@ func TestBIRDPrefixPolicies(t *testing.T) {
 	require.ErrorContains(t, validateAgentBIRDConfig(&cfg.BIRD), "externally configured")
 }
 
+func TestRestoreOnStartPrerequisites(t *testing.T) {
+	cfg := validAgentConfigForTest()
+	require.False(t, cfg.Sync.RestoreOnStart)
+	cfg.Sync.RestoreOnStart = true
+	require.ErrorContains(t, validateAgentSyncConfig(&cfg.Sync), "restore_on_start")
+	cfg.Sync.MaxOfflineDuration = time.Hour
+	require.NoError(t, validateAgentSyncConfig(&cfg.Sync))
+	cfg.NSD.Enabled = false
+	require.ErrorContains(t, ValidateAgentConfig(cfg), "requires nsd.enabled")
+	cfg.Sync.VerifySignatures = false
+	require.ErrorContains(t, validateAgentSyncConfig(&cfg.Sync), "restore_on_start")
+	cfg.Sync.VerifySignatures = true
+	cfg.Sync.VerifyChecksums = false
+	require.ErrorContains(t, validateAgentSyncConfig(&cfg.Sync), "restore_on_start")
+}
+
 func TestMaxOfflineDuration(t *testing.T) {
 	cfg := validAgentConfigForTest().Sync
 	require.Zero(t, cfg.MaxOfflineDuration)

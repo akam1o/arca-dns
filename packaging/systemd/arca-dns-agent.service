@@ -12,10 +12,8 @@ RestartSec=2
 # host access constrained to the configured state, log, runtime, and DNS paths.
 Group=arca-dns
 UMask=0007
-ConfigurationDirectory=arca-dns
-StateDirectory=arca-dns
-LogsDirectory=arca-dns
-RuntimeDirectory=arca-dns
+# Shared state and logs are provisioned by tmpfiles. Declaring them here
+# makes systemd recursively chown the controller's data to the root agent.
 NoNewPrivileges=true
 PrivateTmp=true
 ProtectClock=true

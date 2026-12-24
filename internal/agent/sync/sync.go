@@ -19,6 +19,8 @@ import (
 
 // ZoneSyncState tracks the current state of a zone on the agent.
 type ZoneSyncState struct {
+	signature        string
+	keyID            string
 	lastReconciled   time.Time // Successful check of this zone in SyncAll, excluding manual refreshes
 	ZoneName         string
 	Version          string    // ETag from controller
@@ -33,6 +35,8 @@ type ZoneSyncState struct {
 
 // Syncer manages zone synchronization from controller to agent.
 type Syncer struct {
+	reconcileMu sync.Mutex // serialize file mutations, checkpoint commits and startup recovery
+	restored    bool
 	client      *Client
 	fileMgr     *FileManager
 	config      config.SyncConfig
@@ -152,11 +156,18 @@ func (s *Syncer) Run(ctx context.Context) error {
 // 7. Trigger NSD/Unbound reload (delegated to caller)
 // 8. Delete local zones no longer present on the controller
 func (s *Syncer) SyncAll(ctx context.Context) error {
+	s.reconcileMu.Lock()
+	defer s.reconcileMu.Unlock()
 	s.logger.Debug("Starting sync cycle")
 
 	// Step 1: Fetch zone list from controller
 	zones, err := s.client.ListZones(ctx)
 	if err != nil {
+		if s.config.RestoreOnStart && s.GetLastSuccessTime().IsZero() && errors.Is(err, errControllerUnavailable) {
+			if restoreErr := s.restoreCheckpoint(ctx); restoreErr != nil {
+				s.logger.Warn("Offline checkpoint unavailable; waiting for controller", zap.Error(restoreErr))
+			}
+		}
 		return fmt.Errorf("failed to list zones: %w", err)
 	}
 	if err := validateControllerZoneList(zones); err != nil {
@@ -171,6 +182,13 @@ func (s *Syncer) SyncAll(ctx context.Context) error {
 	for _, zone := range zones {
 		controllerZones[zone.Name] = struct{}{}
 		controllerZoneFiles[SafeZoneFilename(zone.Name)] = struct{}{}
+	}
+	// Invalidate before reconciling additions or deletions, including
+	// orphaned files from an earlier process.
+	if s.config.RestoreOnStart && !s.sameZoneSet(controllerZones) {
+		if err := s.invalidateCheckpoint(); err != nil {
+			return err
+		}
 	}
 
 	// Step 2-7: Process each zone
@@ -199,6 +217,15 @@ func (s *Syncer) SyncAll(ctx context.Context) error {
 	// Update last success time only after a fully clean reconciliation.
 	if errorCount == 0 && (successCount > 0 || len(zones) == 0) {
 		s.recordSyncSuccess(time.Now())
+		if s.config.RestoreOnStart {
+			if err := s.saveCheckpoint(); err != nil {
+				return fmt.Errorf("save offline checkpoint: %w", err)
+			}
+		}
+	} else if s.config.RestoreOnStart {
+		if err := s.invalidateCheckpoint(); err != nil {
+			return err
+		}
 	}
 
 	s.logger.Info("Sync cycle completed",
@@ -370,6 +397,7 @@ func (s *Syncer) recordZoneSyncSuccess(zoneName string, now time.Time, reconcile
 func (s *Syncer) recordSyncSuccess(now time.Time) {
 	s.mu.Lock()
 	s.lastSuccess = now
+	s.restored = false
 	s.mu.Unlock()
 }
 
@@ -414,6 +442,12 @@ func (s *Syncer) syncZone(ctx context.Context, zone ZoneInfo) error {
 
 	// If zone hasn't changed, skip the rest
 	if artifact.NotModified {
+		if s.config.RestoreOnStart {
+			s.mu.Lock()
+			state := s.getOrCreateStateLocked(zone.Name)
+			state.signature, state.keyID = artifact.signature, artifact.keyID
+			s.mu.Unlock()
+		}
 		s.logger.Debug("Zone not modified (304)",
 			zap.String("zone", zone.Name),
 			zap.String("etag", currentETag))
@@ -449,6 +483,11 @@ func (s *Syncer) syncZone(ctx context.Context, zone ZoneInfo) error {
 		}
 	}
 	hadPreviousZoneFile := s.fileMgr.ZoneExists(zone.Name)
+	if s.config.RestoreOnStart {
+		if err := s.invalidateCheckpoint(); err != nil {
+			return err
+		}
+	}
 	rollbackZoneFile, err := s.fileMgr.WriteZoneFileValidatedWithRollback(zone.Name, artifact.Content, validate)
 	if err != nil {
 		return fmt.Errorf("failed to write zone file: %w", err)
@@ -487,6 +526,7 @@ func (s *Syncer) syncZone(ctx context.Context, zone ZoneInfo) error {
 	s.mu.Lock()
 	state := s.getOrCreateStateLocked(zone.Name)
 	state.Version = artifact.ETag
+	state.signature, state.keyID = artifact.signature, artifact.keyID
 	state.appliedDigest = digest
 	state.appliedSerial = artifact.Serial
 	state.signatureExpiry = expiry
@@ -591,6 +631,8 @@ func isHex(s string) bool {
 // SyncZone synchronizes a specific zone by name.
 // Useful for on-demand sync or testing.
 func (s *Syncer) SyncZone(ctx context.Context, zoneName string) error {
+	s.reconcileMu.Lock()
+	defer s.reconcileMu.Unlock()
 	if _, err := validateControllerZoneName(zoneName); err != nil {
 		return fmt.Errorf("invalid requested zone name: %w", err)
 	}

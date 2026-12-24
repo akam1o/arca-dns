@@ -7,6 +7,24 @@ import (
 	"testing"
 )
 
+func TestAgentDoesNotTakeOwnershipOfControllerDirectories(t *testing.T) {
+	agent := readFixture(t, "..", "packaging", "systemd", "arca-dns-agent.service")
+	for _, line := range strings.Split(agent, "\n") {
+		key, value, ok := strings.Cut(strings.TrimSpace(line), "=")
+		if !ok {
+			continue
+		}
+		switch key {
+		case "StateDirectory", "RuntimeDirectory", "LogsDirectory":
+			for _, dir := range strings.Fields(value) {
+				if dir == "arca-dns" {
+					t.Errorf("root agent must not manage controller directory: %s", line)
+				}
+			}
+		}
+	}
+}
+
 func TestControllerIngressExampleIncludesRateLimiting(t *testing.T) {
 	ingress := readFixture(t, "kubernetes", "controller", "examples", "ingress.yaml")
 

@@ -9,6 +9,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -63,6 +64,8 @@ type SignedZoneResponse struct {
 
 // SignedZoneArtifact is a fetched signed zone file and its verified metadata.
 type SignedZoneArtifact struct {
+	signature   string
+	keyID       string
 	Content     string
 	ETag        string
 	Serial      uint32
@@ -487,6 +490,8 @@ func validateListZonesPagination(result *listZonesResponse, expectedOffset, expe
 	return nil
 }
 
+var errControllerUnavailable = errors.New("controller unavailable")
+
 func (c *Client) listZonesPage(ctx context.Context, offset, limit int) (*listZonesResponse, error) {
 	endpoint, err := url.Parse(fmt.Sprintf("%s/api/v1/zones", c.baseURL))
 	if err != nil {
@@ -510,6 +515,12 @@ func (c *Client) listZonesPage(ctx context.Context, offset, limit int) (*listZon
 
 	resp, err := c.doWithRetry(req)
 	if err != nil {
+		// Only retry exhaustion on transport failures or 5xx permits
+		// offline startup. A rejected or malformed list is not an outage.
+		var certErr *tls.CertificateVerificationError
+		if offset == 0 && ctx.Err() == nil && !errors.As(err, &certErr) {
+			return nil, fmt.Errorf("%w: %w", errControllerUnavailable, err)
+		}
 		return nil, err
 	}
 	defer resp.Body.Close()
@@ -634,6 +645,8 @@ func (c *Client) fetchSignedZoneArtifact(ctx context.Context, zoneName string, c
 		}
 
 		return &SignedZoneArtifact{
+			signature:   resp.Header.Get(zoneSignatureHeader),
+			keyID:       resp.Header.Get(zoneSignatureKeyIDHeader),
 			ETag:        currentETag,
 			NotModified: true,
 		}, nil
@@ -697,10 +710,12 @@ func (c *Client) fetchSignedZoneArtifact(ctx context.Context, zoneName string, c
 	_ = zoneHash8 // Short hash is display metadata only; verification uses X-Zone-Hash.
 
 	return &SignedZoneArtifact{
-		Content: string(body),
-		ETag:    newETag,
-		Serial:  bodySerial,
-		Hash:    zoneHash,
+		signature: zoneSignature,
+		keyID:     zoneSignatureKeyID,
+		Content:   string(body),
+		ETag:      newETag,
+		Serial:    bodySerial,
+		Hash:      zoneHash,
 	}, nil
 }
 
