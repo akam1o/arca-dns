@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -55,20 +56,33 @@ func containsWord(s, word string) bool {
 	return false
 }
 
+func stripBIRDReplyCode(line string) string {
+	line = strings.TrimSpace(line)
+	if len(line) >= 5 && (line[4] == '-' || line[4] == ' ') {
+		if _, err := strconv.Atoi(line[:4]); err == nil {
+			return strings.TrimSpace(line[5:])
+		}
+	}
+	return line
+}
+
 func protocolEnabledFromShowProtocols(output string) bool {
-	// Heuristic based on BIRD "show protocols <name>" output:
-	// disabled protocols usually have "Disabled" in the info column.
+	// BIRD prints disabled protocols with state "down" (and some versions
+	// include "Disabled" in the info column). Enabled protocols can be up or
+	// still establishing (for example state "start" for a BGP peer).
 	for _, line := range strings.Split(output, "\n") {
-		line = strings.TrimSpace(line)
-		if line == "" {
+		line = stripBIRDReplyCode(line)
+		if line == "" || strings.HasPrefix(line, "BIRD ") || strings.HasPrefix(line, "Name ") {
 			continue
 		}
-		// If any line explicitly mentions Disabled, treat as disabled.
 		if containsWord(line, "Disabled") || containsWord(line, "disabled") {
 			return false
 		}
+		fields := strings.Fields(line)
+		if len(fields) >= 4 && strings.EqualFold(fields[3], "down") {
+			return false
+		}
 	}
-	// If we didn't see "Disabled", assume enabled (even if session is down).
 	return true
 }
 
@@ -119,8 +133,16 @@ func (rm *RouteManager) AnnounceRoutesChanged(ctx context.Context) (bool, error)
 	defer rm.mu.Unlock()
 
 	if rm.announced {
-		// Already announced, no-op
-		return false, nil
+		enabled, err := rm.protocolsEnabledLocked(ctx)
+		if err != nil {
+			return false, err
+		}
+		if enabled {
+			// Already announced, no-op
+			return false, nil
+		}
+		// BIRD restarted or reloaded with the managed protocols disabled.
+		rm.announced = false
 	}
 
 	for _, name := range rm.protocolNames {
@@ -137,6 +159,22 @@ func (rm *RouteManager) AnnounceRoutesChanged(ctx context.Context) (bool, error)
 	rm.announced = true
 	rm.needsWithdraw = false
 	rm.lastChange = time.Now()
+	return true, nil
+}
+
+func (rm *RouteManager) protocolsEnabledLocked(ctx context.Context) (bool, error) {
+	for _, name := range rm.protocolNames {
+		resp, err := rm.client.Exec(ctx, fmt.Sprintf("show protocols %s", name))
+		if err != nil {
+			return false, fmt.Errorf("show protocols %s: %w", name, err)
+		}
+		if resp.IsError() {
+			return false, fmt.Errorf("BIRD error %d: %s", resp.Code, resp.RawText)
+		}
+		if !protocolEnabledFromShowProtocols(resp.RawText) {
+			return false, nil
+		}
+	}
 	return true, nil
 }
 

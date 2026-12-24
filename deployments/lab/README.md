@@ -377,6 +377,13 @@ both sites while IPv4 kept answering; recreating it restored IPv6. Deleting
 `v4.test.` withdrew only IPv4 while IPv6 answered 8/8 NOERROR with both
 site NSIDs; recreating it restored IPv4.
 
+Restarting BIRD on `arca-v10-deb` while the overlay was up left its static
+protocols disabled at boot; the agent detected the disabled state and
+re-enabled `lab_dns` and `lab_dns6` within about 3 seconds without restarting
+the agent, and both edge next hops returned. This also fixed the BIRD
+protocol-state parsing for real control-socket replies with numeric line
+codes and header rows.
+
 With `sample_ecmp.py` running for 25 seconds on the controller and pausing
 VM 142 for about 6 seconds from Proxmox:
 
@@ -407,3 +414,28 @@ while `ecmp.sh check both` still passed (both sites kept advertising within
 the offline budget); starting the controller cleared all alerts. The
 longer 5-minute alerts (SOA divergence, health check failure) and deadline
 thresholds were covered by the promtool firing/clearing tests.
+
+### Combined outage and offline expiry
+
+With both sites healthy and the ECMP overlay up, we stopped the controller
+for 3 minutes 3 seconds. `ArcaDNSControllerDown` and `ArcaDNSSyncStale`
+fired on all four agents while `ecmp.sh check both` continued to pass.
+Stopping NSD on `arca-v10-deb` withdrew only site1's IPv4 and IPv6 paths:
+the edge had only site2 next hops and `ecmp.sh check site2` passed 32 UDP
+and 32 TCP queries per family with the site2 NSID; the site1 agent reported
+both prefixes false and `dns_healthy:false` while site2 stayed announced.
+Starting NSD again while the controller was still down restored both sites
+and `ecmp.sh check both` passed with `is_stale:true` on both. Starting the
+controller cleared the alerts and returned both sites to `is_stale:false`.
+
+For the required-zone deadline test we set `max_offline_duration: 40s` on
+both sites, restarted them online, then stopped the controller. After the
+deadline both agents reported `data_valid:false` and withdrew both prefixes
+(`bgp_prefixes` false), the edge had no IPv4 or IPv6 route, and
+`ArcaDNSOfflineDeadlineApproaching` fired (`ArcaDNSOfflineDataExpired` was
+pending at the 30-second threshold). Starting the controller restored
+`data_valid:true`, both prefixes and both edge paths; both sites reported
+identical `lab.test.zone` SHA-256 hashes
+(`402d43ef…f465fdc`) and `is_stale:false`. We then restored the one-hour
+offline window and restarted both agents; alerts cleared and
+`ecmp.sh check both` passed.

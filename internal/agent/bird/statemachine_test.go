@@ -104,6 +104,7 @@ func TestControlLoop_DoesNotDebounceWithdrawAfterNoopAnnounce(t *testing.T) {
 
 	want := []string{
 		"show protocols anycast_1",
+		"show protocols anycast_1",
 		"disable anycast_1",
 	}
 	if !reflect.DeepEqual(client.commands, want) {

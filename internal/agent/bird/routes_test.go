@@ -94,7 +94,11 @@ func TestRouteManagerWithdrawsAllProtocolsAfterPartialReconcile(t *testing.T) {
 }
 
 func TestRouteManagerAnnounceRoutesChangedSkipsNoop(t *testing.T) {
-	client := &recordingClient{}
+	client := &recordingClient{
+		responses: map[string]*Response{
+			"show protocols anycast_1": {RawText: "anycast_1 BGP master4 up"},
+		},
+	}
 	manager := mustNewRouteManager(t, client, []string{"anycast_1"})
 
 	changed, err := manager.AnnounceRoutesChanged(context.Background())
@@ -113,7 +117,28 @@ func TestRouteManagerAnnounceRoutesChangedSkipsNoop(t *testing.T) {
 		t.Fatal("expected second announce to be a no-op")
 	}
 
-	want := []string{"enable anycast_1"}
+	want := []string{"enable anycast_1", "show protocols anycast_1"}
+	if !reflect.DeepEqual(client.commands, want) {
+		t.Fatalf("commands mismatch\nwant: %v\n got: %v", want, client.commands)
+	}
+}
+
+func TestRouteManagerReannouncesAfterProtocolDisabled(t *testing.T) {
+	client := &recordingClient{
+		responses: map[string]*Response{
+			"show protocols anycast_1": {RawText: "0002-Name Proto Table State Since Info\n0003-anycast_1 Static master4 down 16:43:08.864"},
+		},
+	}
+	manager := mustNewRouteManager(t, client, []string{"anycast_1"})
+	changed, err := manager.AnnounceRoutesChanged(context.Background())
+	if err != nil || !changed {
+		t.Fatalf("first announce changed=%v err=%v", changed, err)
+	}
+	changed, err = manager.AnnounceRoutesChanged(context.Background())
+	if err != nil || !changed {
+		t.Fatalf("reannounce after BIRD restart changed=%v err=%v", changed, err)
+	}
+	want := []string{"enable anycast_1", "show protocols anycast_1", "enable anycast_1"}
 	if !reflect.DeepEqual(client.commands, want) {
 		t.Fatalf("commands mismatch\nwant: %v\n got: %v", want, client.commands)
 	}
