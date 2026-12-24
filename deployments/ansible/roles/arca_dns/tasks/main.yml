@@ -56,6 +56,40 @@
   register: arca_candidate
   failed_when: arca_candidate.rc != 0 or not arca_candidate.stdout.startswith('arca-dns ')
 
+- name: Identify missing Debian dependencies before resolving a local archive
+  ansible.builtin.command:
+    argv: [dpkg-query, -W, '-f=${db:Status-Status}', "{{ item }}"]
+    expand_argument_vars: false
+  loop: [nsd, unbound, bird2]
+  register: arca_deb_dependencies
+  changed_when: false
+  failed_when: arca_deb_dependencies.rc not in [0, 1]
+  when: arca_extension == 'deb'
+
+- name: Bootstrap missing Debian packages without starting stock daemons
+  ansible.builtin.apt:
+    name: [nsd, unbound, bird2]
+    state: present
+    update_cache: true
+    policy_rc_d: 101
+    install_recommends: false
+  when:
+    - arca_extension == 'deb'
+    - arca_deb_dependencies.results | rejectattr('stdout', 'equalto', 'installed') | list | length > 0
+
+# policy_rc_d suppresses immediate starts, but Debian can still enable units
+# at boot. services.yml enables requested units after validating their files.
+- name: Keep newly installed Debian daemons disabled until configured
+  ansible.builtin.systemd_service:
+    name: "{{ 'bird' if item.item == 'bird2' else item.item }}"
+    enabled: false
+  loop: "{{ arca_deb_dependencies.results }}"
+  loop_control:
+    label: "{{ item.item }}"
+  when:
+    - arca_extension == 'deb'
+    - item.stdout != 'installed'
+
 - name: Install the pinned DEB and preserve existing configuration
   ansible.builtin.apt:
     deb: "{{ arca_archive }}"

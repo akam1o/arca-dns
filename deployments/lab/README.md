@@ -36,6 +36,45 @@ the receiver's BGP table. BIRD peers use `127.0.0.1` and `127.0.0.2` on TCP 1179
 The test prefix is a blackhole route without a kernel protocol. An `unreachable`
 next hop on the receiver is expected. This checks receipt, not packet forwarding.
 
+## Clean Ansible installation
+
+This is an independent alternative to the single-guest bootstrap above.
+Use three fresh cloud guests: `arca-clean-ctrl` and `arca-clean-deb` on
+Debian 13, `arca-clean-rpm` on AlmaLinux 10.3 (SELinux enforcing). Do **not**
+run `configure-vm.sh` on them. The test uses only loopback listeners and
+dedicated lab credentials. Keep the ECMP overlay down.
+
+1. Verify that `arca-dns`, `nsd`, `unbound` and `bird2` (EL: `bird`) are
+   absent with `dpkg-query -W` or `rpm -q`. Install the
+   [Ansible prerequisites](../ansible/README.md), `bind9-dnsutils` on the
+   Debian agent and `epel-release` and `bind-utils` on EL. Mask `nsd`,
+   `unbound` and `bird` on the dedicated controller before deployment.
+2. Use the shared-controller topology below, with a new admin credential,
+   per-node API keys and artifact key. Encrypt each arca-dns YAML file using
+   `ansible-vault encrypt`. Configure the two agents for distinct sites,
+   maintenance, bounded offline recovery and `lab.test.`. Use the NSD and
+   BIRD main configurations from `configure-vm.sh` as separate inputs,
+   substituting the DNS ports in the table. Set `arca_expected_prefixes`
+   to `["192.0.2.53/32"]`.
+3. Run `site.yml --limit arca_controllers` with the lab inventory and Vault
+   credentials. Establish loopback SSH forwarding, create the signed zone,
+   assign `lab.test.` to both sites and initialize both maintenance policies
+   with `enabled:false`. Run `site.yml --limit arca_agents`.
+4. On each agent install the isolated `receiver.conf` and `arca-lab-receiver.service`
+   from `configure-vm.sh`, enable and start the receiver, and install
+   `check-vm.sh` as `/usr/local/sbin/arca-lab-check`. Add
+   `arca_verify_argv: [/usr/local/sbin/arca-lab-check, online]` to the agent
+   group. Repeat the full play and require zero changes on each host.
+5. Disconnect the forwards and reboot both lab agents. After recovery
+   thresholds, run `arca-lab-check offline` as root on each guest, then
+   reconnect and rerun the full play. Verify both reports are recent and
+   that the signed files have identical hashes.
+
+On 2026-12-24 both agents restored the verified checkpoint before advertising.
+The peer received the route, SOA serial `2026122401` and its RRSIG were present,
+and UDP and TCP returned `192.0.2.80`. The offline readiness probe returned
+503 as expected. Reconnection returned both sites to online operation.
+
 ## Reboot with no controller
 
 1. Run `systemctl disable --now arca-dns-controller` and record the `last_sync`

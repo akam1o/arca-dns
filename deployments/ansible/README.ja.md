@@ -7,7 +7,10 @@
 Controller と Agent は別ホストに配置します。Linux、ホスト鍵を確認済みの SSH、
 Python 3、sudo、systemd、時刻同期、信頼できるパッケージリポジトリを準備します。
 Debian は `python3-apt` と `xz-utils`、EL は `python3-dnf` と NSD・Unbound・BIRD
-を提供するリポジトリ（必要に応じて EPEL）が必要です。ネットワーク、ファイアウォール、
+を提供するリポジトリ（必要に応じて EPEL）が必要です。Debian では依存パッケージが
+不足している場合に APT の一覧を更新します。新たに導入する依存サービスはインストール中の
+起動を抑止し、設定するまで自動起動も無効にします。既存のサービスは明示的に管理対象に
+指定した場合だけ起動設定を変更します。ネットワーク、ファイアウォール、
 外部 DB、TLS は別途構築します。
 
 ## 準備
@@ -73,4 +76,8 @@ Agent では `arca_expected_prefixes: ["192.0.2.53/32"]` と
 `arca_verify_argv: [/usr/local/sbin/arca-lab-check, online]` を指定しました。
 NSD・BIRD 管理を含めて全 3 台で再実行時の変更は 0 件でした。ハッシュ不一致で
 Controller から先に進まず、不正設定では Debian Agent の設定と PID を維持し、
-期待経路がない場合は AlmaLinux の更新前に停止しました。新規 OS からの構築と物理機は未検証です。
+期待経路がない場合は AlmaLinux の更新前に停止しました。
+
+別途、[新規 VM 3 台への導入](../lab/README.md#clean-ansible-installation)で
+Vault 暗号化済み設定の配布、通信断中の Agent の OS 再起動、再実行時の変更 0 件を
+確認しました。物理機は未検証です。

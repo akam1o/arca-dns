@@ -93,8 +93,8 @@ corrupt state and confirm that the node stays out of rotation.
   manual promotion and rollback. Two VMs verified that DNS failures and
   stale observations block promotion.
 - The [Ansible role](deployments/ansible/README.md) manages packages, configuration,
-  services and rolling upgrades. A second run on three existing VMs changed
-  nothing. Fresh installations and physical hosts still need verification.
+  services and rolling upgrades. Both upgrades and [clean installations](deployments/lab/README.md#clean-ansible-installation)
+  on three VMs converged with zero changes on replay. Physical hosts remain untested.
 
 **Done when:** provision two sites, run the role again with no changes, and
 deploy a zone update to one site. Verify that a failed canary stops rollout,
