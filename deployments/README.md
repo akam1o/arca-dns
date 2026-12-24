@@ -4,6 +4,7 @@ This directory contains deployment-related assets for arca-dns.
 
 Primary targets:
 
+- `deployments/ansible/`: rolling DEB/RPM deployment to VMs and bare metal
 - `deployments/compose/`: Docker Compose examples
 - `deployments/kubernetes/`: Kubernetes manifests for the controller
 - `deployments/docker/`: Dockerfiles used to build controller and agent images

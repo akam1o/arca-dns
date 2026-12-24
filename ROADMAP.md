@@ -92,8 +92,9 @@ corrupt state and confirm that the node stays out of rotation.
 - [Record rollouts](docs/api.md#record-rollouts) support one canary site,
   manual promotion and rollback. Two VMs verified that DNS failures and
   stale observations block promotion.
-- Provide an idempotent Ansible role for packages, configuration, service
-  management, and rolling upgrades. Keep secrets out of example inventories.
+- The [Ansible role](deployments/ansible/README.md) manages packages, configuration,
+  services and rolling upgrades. A second run on three existing VMs changed
+  nothing. Fresh installations and physical hosts still need verification.
 
 **Done when:** provision two sites, run the role again with no changes, and
 deploy a zone update to one site. Verify that a failed canary stops rollout,

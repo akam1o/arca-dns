@@ -1,0 +1,18 @@
+---
+- name: Deploy the controller before the serving sites
+  hosts: arca_controllers
+  become: true
+  any_errors_fatal: true
+  roles:
+    - role: arca_dns
+      arca_component: controller
+
+- name: Deploy one agent at a time in inventory order
+  hosts: arca_agents
+  become: true
+  serial: 1
+  order: inventory
+  any_errors_fatal: true
+  roles:
+    - role: arca_dns
+      arca_component: agent

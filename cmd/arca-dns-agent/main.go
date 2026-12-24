@@ -76,6 +76,15 @@ environment variables.`,
 	daemonCmd.Flags().StringVarP(&configFile, "config", "c", "", "Path to configuration file")
 
 	rootCmd.AddCommand(daemonCmd)
+	rootCmd.AddCommand(&cobra.Command{
+		Use:   "check-config FILE",
+		Short: "Validate an agent configuration without starting services",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(_ *cobra.Command, args []string) error {
+			_, err := config.LoadAgentConfig(args[0])
+			return err
+		},
+	})
 
 	if err := rootCmd.Execute(); err != nil {
 		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
