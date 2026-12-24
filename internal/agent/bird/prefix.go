@@ -16,6 +16,35 @@ type prefixRoute struct {
 	loop   *ControlLoop
 }
 
+// WithdrawStatic is the host guard's only BIRD operation. One broken policy
+// must not prevent withdrawal of the other dedicated protocols.
+func WithdrawStatic(ctx context.Context, client Client, names []string) error {
+	var errs []error
+	for _, name := range names {
+		if strings.EqualFold(name, "all") {
+			errs = append(errs, errors.New("refusing BIRD wildcard all"))
+			continue
+		}
+		manager, err := NewRouteManager(client, []string{name})
+		if err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		status, err := manager.GetStatus(ctx)
+		switch {
+		case err != nil:
+			errs = append(errs, err)
+		case !staticProtocol(status, name):
+			errs = append(errs, fmt.Errorf("bird protocol %s must be Static", name))
+		default:
+			if err := manager.ForceWithdrawRoutes(ctx); err != nil {
+				errs = append(errs, err)
+			}
+		}
+	}
+	return errors.Join(errs...)
+}
+
 // PrefixLoop controls dedicated static protocols while BGP sessions stay up.
 type PrefixLoop struct {
 	routes   []prefixRoute

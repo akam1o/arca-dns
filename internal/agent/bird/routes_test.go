@@ -30,6 +30,25 @@ func (c *recordingClient) Close() error {
 	return nil
 }
 
+func TestWithdrawStaticIsSelectiveAndContinuesOnFailure(t *testing.T) {
+	client := &recordingClient{
+		responses: map[string]*Response{
+			"show protocols peer": {RawText: "peer BGP master4 up"},
+			"show protocols bad":  {RawText: "bad Static master4 up"},
+			"show protocols dns":  {RawText: "1002-dns Static master4 up"},
+		},
+		errs: map[string]error{"disable bad": errors.New("failed")},
+	}
+	err := WithdrawStatic(context.Background(), client, []string{"ALL", "a\nb", "peer", "bad", "dns"})
+	if err == nil {
+		t.Fatal("expected partial failure")
+	}
+	want := []string{"show protocols peer", "show protocols bad", "disable bad", "show protocols dns", "disable dns"}
+	if !reflect.DeepEqual(client.commands, want) {
+		t.Fatalf("unexpected BIRD commands: %v", client.commands)
+	}
+}
+
 func mustNewRouteManager(t *testing.T, client Client, protocolNames []string) *RouteManager {
 	t.Helper()
 	manager, err := NewRouteManager(client, protocolNames)

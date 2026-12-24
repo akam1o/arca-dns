@@ -73,6 +73,8 @@ environment variables.`,
 		RunE: runDaemon,
 	}
 
+	daemonCmd.Flags().String("route-lock", "", "Hold an existing host lock file while controlling static routes")
+	rootCmd.AddCommand(newRouteGuardCommand())
 	daemonCmd.Flags().StringVarP(&configFile, "config", "c", "", "Path to configuration file")
 
 	rootCmd.AddCommand(daemonCmd)
@@ -219,6 +221,20 @@ func runDaemon(cmd *cobra.Command, args []string) error {
 	var routeCtrl routeStatus
 	birdConfigStatus := newBIRDConfigRuntimeStatus(cfg.BIRD)
 
+	if cmd.Flags().Changed("route-lock") {
+		path, err := cmd.Flags().GetString("route-lock")
+		if err != nil {
+			return err
+		}
+		if !cfg.BIRD.Enabled || len(cfg.BIRD.PrefixPolicies) == 0 {
+			return errors.New("--route-lock requires BIRD prefix policies")
+		}
+		lock, err := acquireRouteLock(path, 5*time.Second)
+		if err != nil {
+			return err
+		}
+		defer lock.Close()
+	}
 	if cfg.BIRD.Enabled {
 		// Create BIRD client
 		var clientErr error

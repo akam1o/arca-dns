@@ -1,0 +1,10 @@
+[Unit]
+Description=Check arca-dns route ownership
+
+[Timer]
+OnActiveSec=1s
+OnUnitInactiveSec=2s
+AccuracySec=100ms
+
+[Install]
+WantedBy=timers.target
