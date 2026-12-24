@@ -90,7 +90,8 @@ type NodeConfig struct {
 
 // APIConfig configures the controller's REST API server.
 type APIConfig struct {
-	Nodes []NodeConfig `mapstructure:"nodes"`
+	Nodes          []NodeConfig `mapstructure:"nodes"`
+	MaintenanceDir string       `mapstructure:"maintenance_dir"`
 
 	// Listen address (e.g., "0.0.0.0:8080")
 	Listen string `mapstructure:"listen"`
@@ -348,7 +349,8 @@ type StorageConfig struct {
 // ControllerClientConfig configures agent's connection to controller.
 type ControllerClientConfig struct {
 	// NodeID enables periodic status reports when non-empty.
-	NodeID string `mapstructure:"node_id"`
+	NodeID         string `mapstructure:"node_id"`
+	MaintenanceDir string `mapstructure:"maintenance_dir"`
 
 	// URL is the controller API URL
 	URL string `mapstructure:"url"`

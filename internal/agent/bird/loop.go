@@ -4,11 +4,13 @@ import (
 	"context"
 	"time"
 
+	"github.com/akam1o/arca-dns/internal/maintenance"
 	"go.uber.org/zap"
 )
 
 // ControlLoop manages the BGP control loop, connecting health checks to route management.
 type ControlLoop struct {
+	maintenance  *Maintenance
 	stateMachine *StateMachine
 	routeManager *RouteManager
 	logger       *zap.Logger
@@ -72,6 +74,13 @@ func (cl *ControlLoop) shutdown() {
 
 // processSignal processes a health signal and takes appropriate route action.
 func (cl *ControlLoop) processSignal(ctx context.Context, signal HealthSignal) {
+	if m := cl.maintenance; m != nil {
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		if m.applied == "" || maintenance.Held(m.applied) || !signal.ObservedAt.After(m.released) {
+			return
+		}
+	}
 	// Process signal through state machine
 	shouldAnnounce, shouldWithdraw := cl.stateMachine.ProcessSignal(signal)
 

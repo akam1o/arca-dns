@@ -7,6 +7,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/akam1o/arca-dns/internal/maintenance"
 	"github.com/akam1o/arca-dns/pkg/config"
 	"github.com/akam1o/arca-dns/pkg/middleware"
 	"github.com/akam1o/arca-dns/pkg/model"
@@ -15,15 +16,19 @@ import (
 
 type nodeView struct {
 	config.NodeConfig
-	State    string            `json:"state"`
-	Received *time.Time        `json:"received_at"`
-	Report   *model.NodeReport `json:"report"`
+	Policy    string            `json:"requested_policy,omitempty"`
+	Confirmed bool              `json:"maintenance_confirmed"`
+	State     string            `json:"state"`
+	Received  *time.Time        `json:"received_at"`
+	Report    *model.NodeReport `json:"report"`
 }
 
 type inventory struct {
-	mu    sync.Mutex
-	nodes []nodeView
-	now   func() time.Time
+	dir      string
+	policyMu sync.Mutex
+	mu       sync.Mutex
+	nodes    []nodeView
+	now      func() time.Time
 }
 
 func (inv *inventory) list(c *gin.Context) {
@@ -40,9 +45,75 @@ func (inv *inventory) list(c *gin.Context) {
 		default:
 			nodes[i].State = "recent"
 		}
+		if inv.dir != "" {
+			policy, err := maintenance.Read(inv.dir, n.ID)
+			if err != nil {
+				policyUnavailable(c)
+				return
+			}
+			nodes[i].Policy = policy
+			nodes[i].Confirmed = nodes[i].drainConfirmed()
+		}
 	}
 	c.Header("Cache-Control", "no-store")
 	c.JSON(http.StatusOK, gin.H{"nodes": nodes})
+}
+
+func (n nodeView) drainConfirmed() bool {
+	r := n.Report
+	if n.State != "recent" || !maintenance.Held(n.Policy) || r == nil ||
+		r.AppliedPolicy != n.Policy || r.BGPControl != "active" || r.Announced == nil || *r.Announced {
+		return false
+	}
+	for _, active := range r.Prefixes {
+		if active {
+			return false
+		}
+	}
+	return true
+}
+
+func policyUnavailable(c *gin.Context) {
+	c.JSON(http.StatusServiceUnavailable, model.NewAPIError(model.ErrorCodeUnavailable, "Maintenance store unavailable"))
+}
+
+func (inv *inventory) setMaintenance(c *gin.Context) {
+	id := c.Param("id")
+	found := false
+	for i := range inv.nodes {
+		if inv.nodes[i].ID == id {
+			found = true
+			break
+		}
+	}
+	if !found {
+		c.JSON(http.StatusNotFound, model.NewAPIError(model.ErrorCodeNotFound, "Unknown node"))
+		return
+	}
+	var body struct {
+		Enabled *bool `json:"enabled"`
+	}
+	dec := json.NewDecoder(http.MaxBytesReader(c.Writer, c.Request.Body, 1024))
+	dec.DisallowUnknownFields()
+	if dec.Decode(&body) != nil || body.Enabled == nil || dec.Decode(new(any)) != io.EOF {
+		c.JSON(http.StatusBadRequest, model.NewAPIError(model.ErrorCodeInvalidInput, "Expected enabled boolean"))
+		return
+	}
+	inv.policyMu.Lock()
+	defer inv.policyMu.Unlock()
+	policy, err := maintenance.Read(inv.dir, id)
+	if err != nil {
+		policyUnavailable(c)
+		return
+	}
+	if policy == "" || maintenance.Held(policy) != *body.Enabled {
+		policy = maintenance.New(id, *body.Enabled)
+		if err := maintenance.Write(inv.dir, id, policy); err != nil {
+			policyUnavailable(c)
+			return
+		}
+	}
+	c.JSON(http.StatusAccepted, gin.H{"requested_policy": policy})
 }
 
 func (inv *inventory) update(c *gin.Context) {
@@ -63,6 +134,7 @@ func (inv *inventory) update(c *gin.Context) {
 	dec := json.NewDecoder(http.MaxBytesReader(c.Writer, c.Request.Body, 128<<10))
 	dec.DisallowUnknownFields()
 	if dec.Decode(&r) != nil || dec.Decode(new(any)) != io.EOF ||
+		(r.AppliedPolicy != "" && !maintenance.Valid(c.Param("id"), r.AppliedPolicy)) ||
 		r.Version == "" || len(r.Version) > 128 || r.LastCheck.IsZero() ||
 		r.ZoneCount < 0 || r.FailedZones < 0 || len(r.Serials) > model.MaxReportEntries || len(r.Prefixes) > model.MaxReportEntries ||
 		(r.BGPControl != "active" && r.BGPControl != "disabled" && r.BGPControl != "unknown") {
@@ -74,5 +146,15 @@ func (inv *inventory) update(c *gin.Context) {
 	inv.nodes[index].Received = &now
 	inv.nodes[index].Report = &r
 	inv.mu.Unlock()
+	if inv.dir != "" {
+		policy, err := maintenance.Read(inv.dir, c.Param("id"))
+		if err != nil {
+			policyUnavailable(c)
+			return
+		}
+		if policy != "" {
+			c.Header(maintenance.Header, policy)
+		}
+	}
 	c.Status(http.StatusNoContent)
 }

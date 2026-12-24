@@ -37,10 +37,10 @@ func TestReportNodeNoRetries(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer c.Close()
-	if err := c.ReportNode(t.Context(), model.NodeReport{}); err == nil || calls.Load() != 1 {
+	if _, err := c.ReportNode(t.Context(), model.NodeReport{}); err == nil || calls.Load() != 1 {
 		t.Fatal("failed observation should be discarded without retry")
 	}
-	if err := c.ReportNode(t.Context(), model.NodeReport{}); err != nil {
+	if _, err := c.ReportNode(t.Context(), model.NodeReport{}); err != nil {
 		t.Fatal(err)
 	}
 }

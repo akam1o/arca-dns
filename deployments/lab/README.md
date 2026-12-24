@@ -162,3 +162,21 @@ Stopping the Debian SSH tunnel for over 30 seconds changed only its state to
 `recent`. Stopping NSD on AlmaLinux left reports `recent` with `dns_healthy`
 and `bgp_announced` both false. Start NSD again and check both nodes. A site
 key must receive HTTP 403 for listing nodes or reporting for the other site.
+
+## Maintenance with ECMP
+
+Enable [node maintenance](../../docs/api.md#node-maintenance-opt-in) before
+setting up the temporary ECMP overlay. Initialize both nodes with `enabled:false`.
+Verify `ecmp.sh check both`, request maintenance for the Debian site, wait for
+`maintenance_confirmed:true` and run `bash ecmp.sh check site2`. Verify the
+Debian NSD still answers locally and the `edge` session is established. Disconnect
+its controller tunnel and restart the agent. Check that offline recovery
+retains the withdrawal. Restart the controller and verify the request persists
+while the confirmation resets until a matching report arrives.
+
+Stop Debian NSD, request `enabled:false`, restore the tunnel and verify that
+the release was applied but the route is still absent. Start NSD and wait for
+`check both` before draining AlmaLinux. Verify `check site1`, release AlmaLinux
+and require `check both` before cleanup. On 2026-12-24 each single-site check
+returned 32 UDP and 32 TCP answers from the remaining site. These checks sample
+traffic after convergence.

@@ -3,6 +3,8 @@
 controller:
   # Optional: report status every 10s using this node's dedicated agent API key.
   # node_id: dns-01
+  # Optional. Initialize the controller policy first; empty local state blocks BGP.
+  # maintenance_dir: /var/lib/arca-agent-maintenance
   # Prefer https:// when the controller is not reached over loopback.
   # Enable allow_plaintext_api_key only for intentionally trusted local/private HTTP transports.
   url: "https://controller.example.com"

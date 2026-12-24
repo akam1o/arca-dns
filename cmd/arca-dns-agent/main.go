@@ -328,6 +328,14 @@ func runDaemon(cmd *cobra.Command, args []string) error {
 		}
 	}
 
+	var maintenance *bird.Maintenance
+	if dir := cfg.Controller.MaintenanceDir; dir != "" {
+		maintenance, err = bird.AttachMaintenance(context.Background(), controlLoop, dir, cfg.Controller.NodeID)
+		if err != nil {
+			return fmt.Errorf("initialize maintenance: %w", err)
+		}
+	}
+
 	// Create DNSTap processor (M6)
 	var dnstapProcessor *dnstap.Processor
 	if cfg.DNSTap.Enabled {
@@ -538,8 +546,16 @@ func runDaemon(cmd *cobra.Command, args []string) error {
 				case <-ticker.C:
 					if status := latest.Load(); status != nil {
 						report := nodeReport(syncer, status, routeCtrl, bgpControlStatus(cfg, routeCtrl, birdConfigStatus))
-						if err := client.ReportNode(ctx, report); err != nil && ctx.Err() == nil {
+						if maintenance != nil {
+							report.AppliedPolicy = maintenance.Applied()
+						}
+						policy, err := client.ReportNode(ctx, report)
+						if err != nil && ctx.Err() == nil {
 							logger.Warn("Node status report failed", zap.Error(err))
+						} else if err == nil && maintenance != nil {
+							if err := maintenance.Apply(ctx, policy); err != nil {
+								logger.Error("Apply maintenance policy failed", zap.Error(err))
+							}
 						}
 					}
 				}

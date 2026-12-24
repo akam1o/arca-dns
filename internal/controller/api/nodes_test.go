@@ -54,6 +54,55 @@ func TestNodeInventoryAuthorization(t *testing.T) {
 	require.Contains(t, result, `"state":"recent"`)
 	require.Contains(t, result, `"state":"unknown"`)
 	require.Contains(t, result, `"dns_healthy":true`)
+	request("PUT", "/a/maintenance", "admin-key", `{"enabled":true}`, 404)
+	cfg.MaintenanceDir = t.TempDir()
+	router = SetupRouter(h, &cfg, logger)
+	set := func(body string) string {
+		t.Helper()
+		var response struct {
+			Policy string `json:"requested_policy"`
+		}
+		require.NoError(t, json.Unmarshal([]byte(request("PUT", "/a/maintenance", "admin-key", body, 202)), &response))
+		return response.Policy
+	}
+	const hold = `{"enabled":true}`
+	request("PUT", "/a/maintenance", "node-key", hold, 403)
+	request("PUT", "/missing/maintenance", "admin-key", hold, 404)
+	for _, invalid := range []string{`{}`, `{"enabled":null}`, hold + hold, `{"enabled":false,"unknown":1}`} {
+		request("PUT", "/a/maintenance", "admin-key", invalid, 400)
+	}
+	policy := set(hold)
+	require.Contains(t, policy, "a:hold:")
+	router = SetupRouter(h, &cfg, logger)
+	require.Equal(t, policy, set(hold))
+	check := func(confirmed bool) {
+		t.Helper()
+		var response struct {
+			Nodes []nodeView `json:"nodes"`
+		}
+		require.NoError(t, json.Unmarshal([]byte(request("GET", "", "admin-key", "", 200)), &response))
+		require.Equal(t, confirmed, response.Nodes[0].Confirmed)
+		require.False(t, response.Nodes[1].Confirmed)
+	}
+	check(false)
+	announced := false
+	report := model.NodeReport{Version: "test", LastCheck: time.Now(), BGPControl: "active", AppliedPolicy: policy, Announced: &announced, Prefixes: map[string]bool{"192.0.2.53/32": true}}
+	send := func() {
+		t.Helper()
+		raw, err := json.Marshal(report)
+		require.NoError(t, err)
+		request("PUT", "/a/status", "node-key", string(raw), 204)
+	}
+	send()
+	check(false)
+	report.Prefixes = nil
+	send()
+	check(true)
+	require.Contains(t, set(`{"enabled":false}`), "a:serve:")
+	check(false)
+	require.NotEqual(t, policy, set(hold))
+	send()
+	check(false)
 }
 
 func TestInventoryExpiresByReceiptTime(t *testing.T) {

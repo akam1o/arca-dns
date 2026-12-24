@@ -41,6 +41,43 @@ Labels are optional. On the agent set `controller.node_id` and the corresponding
   prefix maps are omitted independently above 128 entries. The zone count includes
   tracked zones with failures. See OpenAPI for all fields.
 
+### Node maintenance (opt-in)
+
+Use one controller writer and one agent per ID. Configure node reporting first.
+Use HTTPS or a secured loopback tunnel; keep `allow_plaintext_api_key: false`.
+The policy is delivered in `X-Arca-Node-Policy` on successful status responses.
+Preserve this header at reverse proxies. Protect both persistent directories
+from untrusted writers and use separate paths even on a shared host.
+
+1. On the controller, run `install -d -m 0700 -o arca-dns -g arca-dns /var/lib/arca-dns/maintenance`,
+   set `api.maintenance_dir` to that directory and restart the controller.
+2. Initialize each node with `enabled:false` using the request below. On each
+   BIRD-enabled agent run `install -d -m 0700 /var/lib/arca-agent-maintenance`,
+   set `controller.maintenance_dir` to this path and restart one agent at a time.
+   A missing local policy blocks advertisements until the first valid instruction.
+   Invalid local files fail startup after withdrawal. Check recovery before
+   updating another node.
+3. Verify another site can serve the traffic. Use an admin header file readable
+   only by the operator. Set `BASE` to the controller URL including `/api/v1`.
+
+```sh
+curl -fsS -X PUT -H @/root/admin.hdr -H 'Content-Type: application/json' \
+  -d '{"enabled":true}' "$BASE/nodes/dns-01/maintenance"
+curl -fsS -H @/root/admin.hdr "$BASE/nodes"
+```
+
+HTTP 202 records intent. Wait for `requested_policy` to match the returned
+revision and `maintenance_confirmed:true`, then verify withdrawal at the peer.
+Confirmation requires a recent matching agent acknowledgement and withdrawn
+route state. It reflects agent observations, not external forwarding. No
+automatic last-site protection is provided. Identical PUTs retain the revision.
+Delivery and acknowledgement normally take two 10-second reporting cycles.
+Disconnected agents keep their last persisted policy, including across restarts.
+DNS checks and sync continue during maintenance. Use `enabled:false` to resume
+normal routing after fresh checks and recovery thresholds. Confirm `applied_policy`
+matches and check the expected prefixes. Back up both stores; do not share
+independent controller stores behind a load balancer.
+
 ## Data Model (Zone)
 
 `Zone` JSON fields (see `pkg/model/zone.go`):

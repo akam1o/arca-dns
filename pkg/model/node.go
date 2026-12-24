@@ -4,6 +4,7 @@ import "time"
 
 // NodeReport is an agent observation. The controller owns identity and receipt time.
 type NodeReport struct {
+	AppliedPolicy   string            `json:"applied_policy,omitempty"`
 	Version         string            `json:"version"`
 	LastCheck       time.Time         `json:"last_health_check"`
 	LastSync        time.Time         `json:"last_sync"`
