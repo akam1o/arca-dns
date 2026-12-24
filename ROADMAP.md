@@ -105,7 +105,8 @@ leaves its peers serving.
 
 Verified the [DaemonSet](deployments/kubernetes/agent/README.md) with a systemd
 site on one controller, including offline replacement, withdrawal and refusal
-to advertise without a checkpoint. The test used single-node K3s.
+to advertise without a checkpoint. A separate [two-node K3s handoff](deployments/kubernetes/agent/handoff.md)
+verified zone updates and DNS answers while the Kubernetes API was down.
 
 - Provide a DaemonSet example using the same agent and configuration as host
   deployments. Document host networking, port 53 ownership, BIRD socket
