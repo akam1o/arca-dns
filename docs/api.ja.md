@@ -40,6 +40,39 @@ Health/readiness/status endpoint（`/health`, `/ready`, `/status`）は認証不
   SOA シリアルとプレフィックスの内訳はそれぞれ 128 件を超えると省略されます。
   ゾーン数には同期失敗中の管理対象も含みます。
 
+### ノードのメンテナンス（任意）
+
+単一の Controller と、ID ごとに 1 台の Agent で使用します。先にノード報告を設定し、
+HTTPS または保護されたループバックトンネルを使い、`allow_plaintext_api_key: false`
+を維持します。プロキシでは報告成功時の応答ヘッダー `X-Arca-Node-Policy` を通します。
+同居時も永続化ディレクトリは分け、第三者による書き込みを禁止してください。
+
+1. Controller で `install -d -m 0700 -o arca-dns -g arca-dns /var/lib/arca-dns/maintenance`
+   を実行し、このパスを `api.maintenance_dir` に設定して再起動します。
+2. 下記の PUT に `enabled:false` を指定し、各ノードの初期状態を登録します。
+   BIRD を有効化した Agent で `install -d -m 0700 /var/lib/arca-agent-maintenance`
+   を実行し、このパスを `controller.maintenance_dir` に設定します。1 台ずつ再起動し、
+   復帰を確認します。ローカルに指示がなければ初回受信まで広告を抑止し、保存ファイルが
+   壊れている場合は撤回後に起動を中止します。
+3. 他拠点で配信できることを確認します。`BASE` は `/api/v1` を含む URL とし、
+   管理者のヘッダーファイルは管理者だけが読めるようにします。
+
+```sh
+curl -fsS -X PUT -H @/root/admin.hdr -H 'Content-Type: application/json' \
+  -d '{"enabled":true}' "$BASE/nodes/dns-01/maintenance"
+curl -fsS -H @/root/admin.hdr "$BASE/nodes"
+```
+
+HTTP 202 は指示の保存を示します。一覧の `requested_policy` が返された値と一致し、
+`maintenance_confirmed:true` になるまで待ち、対向ルーターでも撤回を確認します。
+確認には同じ指示を適用した Agent からの新しい撤回報告が必要です。最後の 1 拠点を
+自動保護する機能はありません。同じ PUT の再送では指示の版は変わりません。
+指示の受信と確認には通常 10 秒周期の報告が 2 回必要です。通信断や再起動時は
+最後に保存した指示を維持します。撤回中も DNS の確認と同期は継続します。
+`enabled:false` で解除すると、新しい正常性確認と復帰条件に従って広告を再開します。
+`report.applied_policy` の一致と実際の広告を確認してください。両側の保存先を
+バックアップし、独立した保存先を持つ Controller 間で負荷分散しないでください。
+
 ## データモデル（Zone）
 
 `Zone` の JSON フィールド（`pkg/model/zone.go` 参照）:

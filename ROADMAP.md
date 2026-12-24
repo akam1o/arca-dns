@@ -87,8 +87,9 @@ corrupt state and confirm that the node stays out of rotation.
   sync time, DNS health, data validity and route state, including stale reports.
 - Define zone assignment by site, including a default for existing agents.
   Distinguish an explicit removal from an incomplete controller response.
-- Support canary updates at one site, a pause before wider rollout, rollback,
-  and maintenance withdrawal for an individual node.
+- [Per-node maintenance](docs/api.md#node-maintenance-opt-in) is implemented.
+  Two VM sites verified continued service and recovery during withdrawal.
+- Support canary updates at one site, a pause before wider rollout and rollback.
 - Provide an idempotent Ansible role for packages, configuration, service
   management, and rolling upgrades. Keep secrets out of example inventories.
 

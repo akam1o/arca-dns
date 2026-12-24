@@ -267,6 +267,14 @@ func validateControllerAPIConfig(api *APIConfig, observability *ObservabilityCon
 var nodeIdentifier = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,62}$`)
 
 func validateNodes(api *APIConfig) error {
+	if api.MaintenanceDir != "" {
+		if len(api.Nodes) == 0 {
+			return fmt.Errorf("api.maintenance_dir requires api.nodes")
+		}
+		if err := validateAbsoluteLocalPath("api.maintenance_dir", api.MaintenanceDir); err != nil {
+			return err
+		}
+	}
 	ids, principals := map[string]bool{}, map[string]bool{}
 	for i, node := range api.Nodes {
 		if !nodeIdentifier.MatchString(node.ID) || !nodeIdentifier.MatchString(node.Site) || ids[node.ID] {
@@ -908,6 +916,17 @@ func isPlaceholderSecret(value string) bool {
 
 // ValidateAgentConfig validates the agent configuration.
 func ValidateAgentConfig(cfg *AgentConfig) error {
+	if cfg.Controller.MaintenanceDir != "" {
+		if !cfg.BIRD.Enabled || cfg.Controller.NodeID == "" {
+			return fmt.Errorf("controller.maintenance_dir requires bird.enabled and controller.node_id")
+		}
+		if err := validateAbsoluteLocalPath("controller.maintenance_dir", cfg.Controller.MaintenanceDir); err != nil {
+			return err
+		}
+		if cfg.Controller.AllowPlaintextAPIKey {
+			return fmt.Errorf("controller.maintenance_dir requires allow_plaintext_api_key=false")
+		}
+	}
 	if err := applyAgentSignatureKeyAliases(cfg); err != nil {
 		return err
 	}

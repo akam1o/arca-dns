@@ -73,7 +73,10 @@ func (e *Engine) RunWithStatus(ctx context.Context, statusChan <-chan HealthStat
 // With threshold=1 (recommended), shouldSend is true for every status change.
 // State machine handles multi-failure/recovery thresholds.
 func (e *Engine) processHealthStatus(status HealthStatus) (bird.HealthSignal, bool) {
-	now := time.Now()
+	now := status.LastCheck
+	if now.IsZero() {
+		now = time.Now()
+	}
 
 	// Analyze the health check results
 	hasHardFailure := false

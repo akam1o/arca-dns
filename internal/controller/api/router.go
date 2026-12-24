@@ -88,12 +88,15 @@ func SetupAPIRouter(handler *Handler, cfg *config.APIConfig, logger *zap.Logger)
 
 	authEnabled := cfg != nil && cfg.Auth.Enabled
 	if authEnabled && len(cfg.Nodes) > 0 {
-		inv := &inventory{now: time.Now}
+		inv := &inventory{now: time.Now, dir: cfg.MaintenanceDir}
 		for _, node := range cfg.Nodes {
 			inv.nodes = append(inv.nodes, nodeView{NodeConfig: node})
 		}
 		protected.GET("/nodes", middleware.RequireRole(middleware.AuthRoleAdmin), inv.list)
 		protected.PUT("/nodes/:id/status", inv.update)
+		if inv.dir != "" {
+			protected.PUT("/nodes/:id/maintenance", middleware.RequireRole(middleware.AuthRoleAdmin), inv.setMaintenance)
+		}
 	}
 	zoneManagement := protected.Group("")
 	zoneManagement.Use(permissionGuard(authEnabled, middleware.AuthPermissionManageZones), requestValidator.Middleware())

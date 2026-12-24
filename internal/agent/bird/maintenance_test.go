@@ -1,0 +1,59 @@
+package bird
+
+import (
+	"errors"
+	"testing"
+	"time"
+
+	"github.com/akam1o/arca-dns/internal/maintenance"
+	"github.com/stretchr/testify/require"
+	"go.uber.org/zap"
+)
+
+func TestMaintenanceGatesEveryPrefix(t *testing.T) {
+	ctx := t.Context()
+	dir := t.TempDir()
+	client := &recordingClient{errs: map[string]error{}}
+	p := &PrefixLoop{eligible: func(time.Time) map[string]bool { return nil }}
+	for _, name := range []string{"a", "b"} {
+		sm := NewStateMachine(StateMachineConfig{FailureThreshold: 3, RecoveryThreshold: 2}, zap.NewNop())
+		p.routes = append(p.routes, prefixRoute{loop: NewControlLoop(sm, mustNewRouteManager(t, client, []string{name}), zap.NewNop())})
+	}
+	m, err := AttachMaintenance(ctx, p, dir, "n")
+	require.NoError(t, err)
+	healthy := func() { p.processSignal(ctx, HealthSignal{ObservedAt: time.Now().Add(time.Second)}) }
+	healthy()
+	healthy()
+	require.False(t, p.IsAnnounced())
+	require.NoError(t, m.Apply(ctx, maintenance.New("n", false)))
+	healthy()
+	healthy()
+	require.True(t, p.IsAnnounced())
+	client.errs["disable a"] = errors.New("socket")
+	hold := maintenance.New("n", true)
+	require.Error(t, m.Apply(ctx, hold))
+	require.Empty(t, m.Applied())
+	require.Equal(t, "disable b", client.commands[len(client.commands)-1])
+	delete(client.errs, "disable a")
+	require.NoError(t, m.Apply(ctx, hold))
+	require.Equal(t, hold, m.Applied())
+	m, err = AttachMaintenance(ctx, p, dir, "n")
+	require.NoError(t, err)
+	require.Equal(t, hold, m.Applied())
+	require.Error(t, m.Apply(ctx, maintenance.New("other", false)))
+	require.Error(t, m.Apply(ctx, ""))
+	healthy()
+	healthy()
+	require.False(t, p.IsAnnounced())
+	old := HealthSignal{ObservedAt: time.Now().Add(-time.Minute)}
+	require.NoError(t, m.Apply(ctx, maintenance.New("n", false)))
+	p.processSignal(ctx, old)
+	p.processSignal(ctx, old)
+	healthy()
+	require.False(t, p.IsAnnounced())
+	p.processSignal(ctx, HealthSignal{ObservedAt: time.Now().Add(time.Second), HardFail: true})
+	healthy()
+	require.False(t, p.IsAnnounced())
+	healthy()
+	require.True(t, p.IsAnnounced())
+}

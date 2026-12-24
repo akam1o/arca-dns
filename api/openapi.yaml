@@ -63,6 +63,8 @@ paths:
                         site: {type: string}
                         labels: {type: object, additionalProperties: {type: string}}
                         state: {type: string, enum: [unknown, recent, stale]}
+                        requested_policy: {type: string, description: Latest persisted node instruction and revision}
+                        maintenance_confirmed: {type: boolean, description: Recent matching hold acknowledgement with routes withdrawn}
                         received_at: {type: string, format: date-time, nullable: true}
                         report:
                           description: Null until first observation
@@ -72,6 +74,42 @@ paths:
                             - $ref: '#/components/schemas/NodeReport'
         '401': {$ref: '#/components/responses/Unauthorized'}
         '403': {$ref: '#/components/responses/Forbidden'}
+        '503': {description: Maintenance store unavailable}
+  /nodes/{id}/maintenance:
+    put:
+      tags: [health]
+      operationId: setNodeMaintenance
+      summary: Request node withdrawal or return to health-based routing (admin only)
+      description: Requires api.maintenance_dir. Check GET /nodes for acknowledgement before maintenance.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: {type: string, pattern: '^[a-z0-9][a-z0-9_-]{0,62}$'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [enabled]
+              properties:
+                enabled: {type: boolean}
+      responses:
+        '202':
+          description: Desired policy persisted
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  requested_policy: {type: string}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {description: Unknown node or maintenance disabled}
+        '503': {description: Maintenance store unavailable}
   /nodes/{id}/status:
     put:
       tags: [health]
@@ -89,7 +127,13 @@ paths:
           application/json:
             schema: {$ref: '#/components/schemas/NodeReport'}
       responses:
-        '204': {description: Report accepted}
+        '204':
+          description: Report accepted
+          headers:
+            X-Arca-Node-Policy:
+              description: Optional node-specific hold or serve instruction and revision
+              schema: {type: string}
+        '503': {description: Maintenance store unavailable}
         '400': {$ref: '#/components/responses/BadRequest'}
         '401': {$ref: '#/components/responses/Unauthorized'}
         '403': {$ref: '#/components/responses/Forbidden'}
@@ -1296,6 +1340,7 @@ components:
       additionalProperties: false
       required: [version, last_health_check, bgp_control_status]
       properties:
+        applied_policy: {type: string, description: Last applied maintenance instruction and revision}
         version: {type: string, minLength: 1, maxLength: 128}
         last_health_check: {type: string, format: date-time}
         last_sync: {type: string, format: date-time}

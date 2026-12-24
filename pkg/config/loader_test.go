@@ -14,6 +14,19 @@ import (
 const validTestAPIKeyHash = "sha256:0000000000000000000000000000000000000000000000000000000000000000"
 const alternateValidTestAPIKeyHash = "sha256:1111111111111111111111111111111111111111111111111111111111111111"
 
+func TestMaintenancePrerequisites(t *testing.T) {
+	api := DefaultControllerConfig().API
+	api.MaintenanceDir = t.TempDir()
+	require.ErrorContains(t, validateNodes(&api), "api.nodes")
+	agent := DefaultAgentConfig()
+	agent.Controller.MaintenanceDir = t.TempDir()
+	require.ErrorContains(t, ValidateAgentConfig(agent), "node_id")
+	agent.Controller.NodeID = "n"
+	agent.BIRD.Enabled = true
+	agent.Controller.AllowPlaintextAPIKey = true
+	require.ErrorContains(t, ValidateAgentConfig(agent), "allow_plaintext_api_key")
+}
+
 func TestNodeIdentityValidation(t *testing.T) {
 	cfg := DefaultControllerConfig().API
 	cfg.Auth.Enabled = true
