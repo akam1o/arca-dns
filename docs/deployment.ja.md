@@ -399,7 +399,8 @@ agent は通常、NSD/Unbound/BIRD を制御するエッジノードの OS 上�
 
 ## Kubernetes
 
-Kubernetes マニフェストは controller 用です。agent は通常、BGP と DNS が動作するエッジノード上で systemd service として稼働させます。
+専用の DNS・BGP ノードでは [Agent DaemonSet](../deployments/kubernetes/agent/README.ja.md)
+を使用でき、systemd 拠点と共存できます。以下は Controller の設定例です。
 
 Kustomize entrypoint:
 

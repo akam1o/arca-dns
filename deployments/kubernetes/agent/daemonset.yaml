@@ -1,0 +1,69 @@
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: arca-dns-agent
+spec:
+  selector:
+    matchLabels:
+      app: arca-dns-agent
+  updateStrategy:
+    # Check DNS and peer receipt before replacing the next Pod.
+    type: OnDelete
+  minReadySeconds: 15
+  template:
+    metadata:
+      labels:
+        app: arca-dns-agent
+    spec:
+      nodeSelector:
+        kubernetes.io/os: linux
+        arca-dns.io/edge: "true"
+      hostNetwork: true
+      dnsPolicy: Default
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      terminationGracePeriodSeconds: 60
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        # Replace with the host NSD and BIRD socket GIDs.
+        supplementalGroups: [104, 106]
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: agent
+          image: localhost/arca-dns-edge:local
+          imagePullPolicy: IfNotPresent
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          readinessProbe:
+            httpGet:
+              host: 127.0.0.1
+              port: 9090
+              path: /ready
+            periodSeconds: 3
+            failureThreshold: 2
+          volumeMounts:
+            - {name: config, mountPath: /etc/arca-dns/agent.yaml, readOnly: true}
+            - {name: nsd, mountPath: /run/nsd, readOnly: true}
+            - {name: bird, mountPath: /run/bird, readOnly: true}
+            - {name: zones, mountPath: /var/lib/nsd/zones}
+            - {name: include, mountPath: /etc/nsd/arca}
+            - {name: maintenance, mountPath: /var/lib/arca-agent-maintenance}
+      volumes:
+        - name: config
+          hostPath: {path: /etc/arca-edge/agent.yaml, type: File}
+        - name: nsd
+          hostPath: {path: /run/nsd, type: Directory}
+        - name: bird
+          hostPath: {path: /run/bird, type: Directory}
+        - name: zones
+          hostPath: {path: /var/lib/nsd/zones, type: Directory}
+        - name: include
+          hostPath: {path: /etc/nsd/arca, type: Directory}
+        - name: maintenance
+          hostPath: {path: /var/lib/arca-agent-maintenance, type: Directory}

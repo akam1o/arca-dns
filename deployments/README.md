@@ -6,7 +6,7 @@ Primary targets:
 
 - `deployments/ansible/`: rolling DEB/RPM deployment to VMs and bare metal
 - `deployments/compose/`: Docker Compose examples
-- `deployments/kubernetes/`: Kubernetes manifests for the controller
+- `deployments/kubernetes/`: controller manifests and an [edge agent DaemonSet](kubernetes/agent/README.md)
 - `deployments/docker/`: Dockerfiles used to build controller and agent images
 
 See the full deployment guide:
@@ -18,7 +18,7 @@ See the full deployment guide:
 
 - The controller serves HTTP by default. Terminate TLS at an ingress, load balancer, or reverse proxy.
 - The controller API listens on 8080 by default, including unauthenticated health/readiness/status endpoints; Prometheus metrics listen separately on 9053 and should stay on loopback or behind network controls.
-- Controller and agent container images are based on distroless `nonroot`; mounted data directories must be writable by UID/GID `65532`.
+- The images under `deployments/docker` use distroless `nonroot`; mounted data directories must be writable by UID/GID `65532`.
 - The agent container image defaults to sync-only mode: NSD/Unbound/BIRD/DNSTap integrations are disabled and zones are written under `/var/lib/arca-dns/zones`.
 - Enable agent host integrations in containers only when mounting the required host binaries, sockets, configs, and writable data paths. For production edge nodes, DEB/RPM + systemd is usually the better fit.
 - MySQL and PostgreSQL backends require schema creation before controller startup. SQLite creates its schema automatically.
