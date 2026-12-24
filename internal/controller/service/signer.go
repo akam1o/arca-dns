@@ -14,6 +14,7 @@ import (
 	"time"
 
 	ctrlmetrics "github.com/akam1o/arca-dns/internal/controller/metrics"
+	"github.com/akam1o/arca-dns/internal/filelock"
 	"github.com/akam1o/arca-dns/pkg/backend"
 	"github.com/akam1o/arca-dns/pkg/dnssec"
 	"github.com/akam1o/arca-dns/pkg/model"
@@ -85,6 +86,22 @@ func (l *zoneSigningLock) Unlock() {
 	case <-l.ch:
 	default:
 		panic("service: unlock of unlocked zone signing lock")
+	}
+}
+
+type signingLock struct {
+	zone *zoneSigningLock
+	file *filelock.Lock
+}
+
+func (l *signingLock) Unlock() {
+	if l.file != nil {
+		_ = l.file.Unlock()
+		l.file = nil
+	}
+	if l.zone != nil {
+		l.zone.Unlock()
+		l.zone = nil
 	}
 }
 
@@ -954,12 +971,40 @@ func (s *SigningService) ResignZone(ctx context.Context, zoneName string) error 
 	return err
 }
 
-func (s *SigningService) acquireZoneLock(ctx context.Context, zoneName string) (*zoneSigningLock, error) {
-	lock := s.getZoneLock(model.NormalizeZoneName(zoneName))
+func (s *SigningService) acquireZoneLock(ctx context.Context, zoneName string) (*signingLock, error) {
+	normalized := model.NormalizeZoneName(zoneName)
+	lock := s.getZoneLock(normalized)
 	if err := lock.LockContext(ctx); err != nil {
 		return nil, fmt.Errorf("lock zone signing: %w", err)
 	}
-	return lock, nil
+	acquired := &signingLock{zone: lock}
+	if s.artifactDir == "" {
+		return acquired, nil
+	}
+	info, statErr := os.Lstat(s.artifactDir)
+	if statErr != nil {
+		if !os.IsNotExist(statErr) {
+			acquired.Unlock()
+			return nil, fmt.Errorf("lock zone signing: stat artifact cache directory: %w", statErr)
+		}
+		if err := ensureArtifactDirectory(s.artifactDir, "artifact cache directory"); err != nil {
+			acquired.Unlock()
+			return nil, fmt.Errorf("lock zone signing: %w", err)
+		}
+	} else if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+		// Preserve the artifact store's detailed error for an invalid path.
+		return acquired, nil
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	fileLock, err := filelock.Acquire(ctx, filepath.Join(s.artifactDir, "."+util.SafeZoneFilename(normalized)+".lock"))
+	if err != nil {
+		acquired.Unlock()
+		return nil, fmt.Errorf("lock zone signing artifact directory: %w", err)
+	}
+	acquired.file = fileLock
+	return acquired, nil
 }
 
 // getZoneLock returns the lock for a given zone name, creating it if needed.

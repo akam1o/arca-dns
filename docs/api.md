@@ -35,8 +35,11 @@ Labels are optional. On the agent set `controller.node_id` and the corresponding
   for 30 seconds, then `stale`. The last report remains visible. Treat stale values
   as historical. `report.is_stale` describes the agent's sync freshness separately.
   Inspect `last_health_check` for the age of the sampled health results.
-- Reports are self-reported and process-local. Restarting the controller resets
-  observations; configuration retains identities. No routing decision uses them.
+- Reports are self-reported. When `api.assignment_dir` is set, reports are
+  persisted under `.nodes` in that directory so controllers sharing it agree
+  on reports and preserve previous observations across failover. Without that
+  directory they are process-local and a controller restart resets them.
+  Configuration retains identities. No routing decision uses reports.
   `data_valid` and `bgp_announced` can be null when unavailable. SOA serials and
   prefix maps are omitted independently above 128 entries. The zone count includes
   tracked zones with failures. See OpenAPI for all fields.
@@ -46,8 +49,9 @@ Labels are optional. On the agent set `controller.node_id` and the corresponding
 By default agents sync all zones. Enabling `api.assignment_dir` switches **all
 agent credentials** to site-based access. Legacy agents lose list access (403)
 and can eventually withdraw routes. Upgrade binaries first, provision authenticated
-nodes and plan the switch within your offline budget. Use one controller writer,
-HTTPS or protected loopback transport, and a dedicated, backed-up directory:
+nodes and plan the switch within your offline budget. Use HTTPS or protected
+loopback transport and a dedicated, backed-up directory. Controllers sharing the
+directory serialize updates with file locks and reload assignments on read:
 
 ```sh
 install -d -m 0700 -o arca-dns -g arca-dns /var/lib/arca-dns/assignments
@@ -88,8 +92,8 @@ address; test partial assignments on isolated paths.
 ### Record rollouts
 
 With site assignments and controller signing enabled, an admin can stage one
-record batch at a time per controller. Use a single writer, synchronized clocks
-and a canary site with at most 128 assigned zones. Enable a positive
+record batch at a time globally across controllers sharing `api.assignment_dir`.
+Use synchronized clocks and a canary site with at most 128 assigned zones. Enable a positive
 `sync.max_offline_duration` so each agent reports data validity and its deadline.
 Use `BASE` and the private header file above. Read the current zone ETag first.
 
@@ -114,10 +118,11 @@ semantics, external forwarding or resolver caches.
 
 Each canary node must report the candidate serial and matching assignment
 twice within 30 seconds, with healthy DNS, successful sync and valid data.
-The second health check must follow receipt of the first report. Controller
-restart resets observations. Promotion is manual and rechecks readiness (409
-if blocked). Set `CANDIDATE` to the rollout version without quotes and choose
-one action:
+The second health check must follow receipt of the first report. With shared
+`api.assignment_dir`, observations are persisted and survive controller
+failover; without it a restart resets observations. Promotion is manual and
+rechecks readiness (409 if blocked). Set `CANDIDATE` to the rollout version
+without quotes and choose one action:
 
 ```sh
 action=promote  # or rollback, even when the canary is unreachable
@@ -130,18 +135,20 @@ Rollback restores the original records during staging. After promotion use a
 new change to reverse the update. Verify the resulting serial and DNS at each
 site; disconnected sites converge after reconnect. A stale candidate ETag
 returns 412. Protect and back up `api.assignment_dir/.rollout` (32 MiB limit)
-with the backend. Avoid key rotation and out-of-band writes during staging.
+and `.nodes` with the backend. Avoid key rotation and out-of-band writes during staging.
 Candidates are not automatically re-signed; finish before `expires` or roll
 back. After a publication error inspect the published version and rollout
 before retrying. An already advanced serial can return 409 on cleanup.
 
 ### Node maintenance (opt-in)
 
-Use one controller writer and one agent per ID. Configure node reporting first.
+Use one agent per ID. Configure node reporting first.
 Use HTTPS or a secured loopback tunnel; keep `allow_plaintext_api_key: false`.
 The policy is delivered in `X-Arca-Node-Policy` on successful status responses.
-Preserve this header at reverse proxies. Protect both persistent directories
-from untrusted writers and use separate paths even on a shared host.
+Preserve this header at reverse proxies. Controllers sharing `api.maintenance_dir`
+serialize writes with a file lock and read the latest policy on each request.
+Protect both persistent directories from untrusted writers and use separate
+paths even on a shared host.
 
 1. On the controller, run `install -d -m 0700 -o arca-dns -g arca-dns /var/lib/arca-dns/maintenance`,
    set `api.maintenance_dir` to that directory and restart the controller.
@@ -169,8 +176,39 @@ Delivery and acknowledgement normally take two 10-second reporting cycles.
 Disconnected agents keep their last persisted policy, including across restarts.
 DNS checks and sync continue during maintenance. Use `enabled:false` to resume
 normal routing after fresh checks and recovery thresholds. Confirm `applied_policy`
-matches and check the expected prefixes. Back up both stores; do not share
-independent controller stores behind a load balancer.
+matches and check the expected prefixes. Back up both stores; do not point
+controllers behind a load balancer at independent stores.
+
+### Controller high availability
+
+Run two or more controllers with identical configuration and keys against
+shared persistent storage:
+
+- A shared database backend (`postgres`, `mysql` or `etcd`). SQLite files are
+  not a shared multi-writer database. Backend compare-and-swap keeps one
+  authoritative zone result when controllers race; SOA serials never regress.
+- Shared `storage.artifact_directory` and `dnssec.key_directory` on a
+  filesystem supporting advisory locks. Per-zone file locks serialize signing,
+  artifact publication, pruning and key generation across controllers.
+  Provision the DNSSEC master key before starting both controllers (or provide
+  the same `ARCA_DNS_MASTER_KEY` value); do not rely on concurrent auto-generation.
+- Shared `api.assignment_dir` and `api.maintenance_dir` when enabled. They hold
+  assignments, `.rollout`, `.nodes` node reports and maintenance policies with
+  file-locked read-modify-write operations. On NFS mounts use
+  `lookupcache=none,actimeo=0` (or an equivalent setting) so state written by
+  one controller is immediately visible to the other.
+- Synchronized clocks and the same API keys, artifact signature key and DNSSEC
+  configuration. Place a load balancer or reverse proxy in front of the
+  controllers; any controller can serve zone, artifact, assignment, rollout and
+  status requests.
+
+The DNSSEC freshness scheduler uses `<dnssec.key_directory>/.scheduler-leader.lock`.
+Only the leader runs scheduled re-signing; a standby acquires the lock and runs
+the scheduler after the leader exits or its process dies. A failed signing
+attempt leaves no published zone change, and a failed zone update removes its
+uncommitted artifact. Rollout promotion and cleanup are serialized through
+`.rollout.lock`, so a failover does not apply a second mutation or lose the
+staged candidate.
 
 ## Data Model (Zone)
 

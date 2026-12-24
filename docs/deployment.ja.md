@@ -239,6 +239,25 @@ backend:
     pull_interval: "1m"
 ```
 
+### Controller の高可用化
+
+2 台の Controller で PostgreSQL・MySQL・etcd backend と、両ホストの同じパスに
+マウントした共有ファイルシステムを共有できます。
+
+- `storage.artifact_directory` と `dnssec.key_directory`（advisory lock が動作する
+  共有ファイルシステム。DNSSEC マスターキーは事前に配置するか、両 Controller に
+  同じ `ARCA_DNS_MASTER_KEY` を渡します）
+- 機能有効時は `api.assignment_dir` と `api.maintenance_dir` も共有します
+  （割り当て、`.rollout`、`.nodes`、メンテナンス指示を保持）。NFS では
+  `lookupcache=none,actimeo=0` を指定し、更新が各 Controller から直ちに見えるようにします
+
+API キー、成果物署名鍵、DNSSEC 設定を一致させ、時計を同期し、Controller の前段に
+ロードバランサーやリバースプロキシを置きます。Controller は署名、割り当て、
+ノード報告、先行配布の本展開、メンテナンス書き込みをファイルロックで直列化し、
+DNSSEC スケジューラは鍵ディレクトリの `.scheduler-leader.lock` を保持する
+Controller だけで動作します。整合性の保証は
+[Controller の高可用化](api.ja.md#controller-の高可用化)を参照してください。
+
 ## DEB/RPM + systemd
 
 ### 1. パッケージをインストール

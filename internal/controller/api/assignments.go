@@ -62,15 +62,22 @@ func (a *assignments) load(site string) (*snapshot, error) {
 }
 
 func (a *assignments) loadLocked(site string) (*snapshot, error) {
-	if current := a.current[site]; current != nil {
-		return current, nil
+	if a.dir == "" {
+		if current := a.current[site]; current != nil {
+			return current, nil
+		}
+		return &snapshot{}, nil
 	}
+	// Read from the shared directory on every call so a second controller
+	// observes assignments written by its peer.
 	var s model.SiteAssignment
 	data, err := statefile.Read(a.dir, site+".json", assignmentLimit)
 	if err != nil || data == nil {
+		delete(a.current, site)
 		return &snapshot{}, err
 	}
 	if json.Unmarshal(data, &s) != nil || s.Site != site || s.Revision == "" || s.Validate() != nil {
+		delete(a.current, site)
 		return nil, errors.New("invalid stored assignment")
 	}
 	a.current[site] = buildSnapshot(s)
@@ -167,16 +174,33 @@ func (a *assignments) put(c *gin.Context) {
 		c.JSON(400, model.NewAPIError(model.ErrorCodeInvalidInput, "Provide disjoint zones and remove arrays of canonical FQDNs"))
 		return
 	}
-	a.rollout.mu.RLock()
-	defer a.rollout.mu.RUnlock()
-	if a.rollout.invalid {
+	// Serialize with rollout mutations and assignment writers on peer
+	// controllers. Lock order is rollout file lock, assignment file lock,
+	// rollout mutex, assignment mutex.
+	rolloutLock, err := statefile.AcquireLock(c.Request.Context(), a.dir, ".rollout.lock")
+	if err != nil {
 		assignmentError(c)
 		return
 	}
-	if r := a.rollout.active; r != nil && r.Site == site {
+	defer rolloutLock.Unlock()
+	a.rollout.mu.Lock()
+	if err := a.rollout.reloadLocked(); err != nil {
+		a.rollout.mu.Unlock()
+		assignmentError(c)
+		return
+	}
+	blocked := a.rollout.active != nil && a.rollout.active.Site == site
+	a.rollout.mu.Unlock()
+	if blocked {
 		rolloutConflict(c, "Finish the canary before changing its assignment")
 		return
 	}
+	assignmentLock, err := statefile.AcquireLock(c.Request.Context(), a.dir, ".assignment-"+site+".lock")
+	if err != nil {
+		assignmentError(c)
+		return
+	}
+	defer assignmentLock.Unlock()
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	old, err := a.loadLocked(site)

@@ -1,17 +1,27 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
+	"os"
+	"path/filepath"
 	"sync"
 	"time"
 
 	"github.com/akam1o/arca-dns/internal/maintenance"
+	"github.com/akam1o/arca-dns/internal/statefile"
 	"github.com/akam1o/arca-dns/pkg/config"
 	"github.com/akam1o/arca-dns/pkg/middleware"
 	"github.com/akam1o/arca-dns/pkg/model"
 	"github.com/gin-gonic/gin"
+)
+
+const (
+	nodeStateDirName = ".nodes"
+	nodeStateLimit   = 512 << 10
 )
 
 type nodeView struct {
@@ -27,15 +37,96 @@ type nodeView struct {
 
 type inventory struct {
 	dir      string
+	stateDir string
 	policyMu sync.Mutex
 	mu       sync.Mutex
 	nodes    []nodeView
 	now      func() time.Time
 }
 
+type storedNodeState struct {
+	Previous   *model.NodeReport `json:"previous,omitempty"`
+	PreviousAt *time.Time        `json:"previous_at,omitempty"`
+	Received   *time.Time        `json:"received_at,omitempty"`
+	Report     *model.NodeReport `json:"report,omitempty"`
+}
+
+func (inv *inventory) nodeStateDir() string {
+	return filepath.Join(inv.stateDir, nodeStateDirName)
+}
+
+func (inv *inventory) ensureNodeStateDir() error {
+	if inv.stateDir == "" {
+		return nil
+	}
+	if err := os.MkdirAll(inv.nodeStateDir(), 0700); err != nil {
+		return err
+	}
+	return os.Chmod(inv.nodeStateDir(), 0700)
+}
+
+func (inv *inventory) loadStoredNodeLocked(id string) (storedNodeState, error) {
+	var state storedNodeState
+	if inv.stateDir == "" {
+		return state, nil
+	}
+	if err := inv.ensureNodeStateDir(); err != nil {
+		return state, err
+	}
+	data, err := statefile.Read(inv.nodeStateDir(), id+".json", nodeStateLimit)
+	if err != nil || data == nil {
+		return state, err
+	}
+	if err := json.Unmarshal(data, &state); err != nil {
+		return storedNodeState{}, errors.New("invalid node state file")
+	}
+	return state, nil
+}
+
+func (inv *inventory) storeNodeLocked(id string, state storedNodeState) error {
+	if inv.stateDir == "" {
+		return nil
+	}
+	if err := inv.ensureNodeStateDir(); err != nil {
+		return err
+	}
+	data, err := json.Marshal(state)
+	if err != nil || len(data) > nodeStateLimit {
+		return errors.New("node state too large")
+	}
+	return statefile.Write(inv.nodeStateDir(), id+".json", data)
+}
+
+// refreshNodeLocked overlays the shared persisted report on a node view.
+func (inv *inventory) refreshNodeLocked(n *nodeView) error {
+	if inv.stateDir == "" {
+		return nil
+	}
+	state, err := inv.loadStoredNodeLocked(n.ID)
+	if err != nil {
+		return err
+	}
+	n.previous = state.Previous
+	n.previousAt = state.PreviousAt
+	n.Received = state.Received
+	n.Report = state.Report
+	return nil
+}
+
+func inventoryUnavailable(c *gin.Context) {
+	c.JSON(http.StatusServiceUnavailable, model.NewAPIError(model.ErrorCodeUnavailable, "Node inventory unavailable"))
+}
+
 func (inv *inventory) list(c *gin.Context) {
 	inv.mu.Lock()
 	nodes := append([]nodeView{}, inv.nodes...)
+	for i := range nodes {
+		if err := inv.refreshNodeLocked(&nodes[i]); err != nil {
+			inv.mu.Unlock()
+			inventoryUnavailable(c)
+			return
+		}
+	}
 	now := inv.now()
 	inv.mu.Unlock()
 	for i, n := range nodes {
@@ -103,6 +194,12 @@ func (inv *inventory) setMaintenance(c *gin.Context) {
 	}
 	inv.policyMu.Lock()
 	defer inv.policyMu.Unlock()
+	lock, err := statefile.AcquireLock(c.Request.Context(), inv.dir, ".maintenance.lock")
+	if err != nil {
+		policyUnavailable(c)
+		return
+	}
+	defer lock.Unlock()
 	policy, err := maintenance.Read(inv.dir, id)
 	if err != nil {
 		policyUnavailable(c)
@@ -149,6 +246,43 @@ func (inv *inventory) update(c *gin.Context) {
 	inv.nodes[index].previousAt = inv.nodes[index].Received
 	inv.nodes[index].Received = &now
 	inv.nodes[index].Report = &r
+	if inv.stateDir != "" {
+		if err := inv.ensureNodeStateDir(); err != nil {
+			inv.mu.Unlock()
+			inventoryUnavailable(c)
+			return
+		}
+		lock, lockErr := statefile.AcquireLock(context.Background(), inv.nodeStateDir(), ".lock")
+		if lockErr != nil {
+			inv.mu.Unlock()
+			inventoryUnavailable(c)
+			return
+		}
+		state, loadErr := inv.loadStoredNodeLocked(c.Param("id"))
+		if loadErr != nil {
+			_ = lock.Unlock()
+			inv.mu.Unlock()
+			inventoryUnavailable(c)
+			return
+		}
+		state.Previous = state.Report
+		state.PreviousAt = state.Received
+		received := now
+		report := r
+		state.Received = &received
+		state.Report = &report
+		storeErr := inv.storeNodeLocked(c.Param("id"), state)
+		_ = lock.Unlock()
+		if storeErr != nil {
+			inv.mu.Unlock()
+			inventoryUnavailable(c)
+			return
+		}
+		inv.nodes[index].previous = state.Previous
+		inv.nodes[index].previousAt = state.PreviousAt
+		inv.nodes[index].Received = state.Received
+		inv.nodes[index].Report = state.Report
+	}
 	inv.mu.Unlock()
 	if inv.dir != "" {
 		policy, err := maintenance.Read(inv.dir, c.Param("id"))

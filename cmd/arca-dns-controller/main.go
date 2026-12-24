@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"sync"
 	"syscall"
 	"time"
@@ -184,7 +185,7 @@ func runServe(cmd *cobra.Command, args []string) error {
 			schedulerConfig := dnssec.SchedulerConfig{
 				CheckInterval:     cfg.DNSSEC.SchedulerCheckInterval,
 				ResignThreshold:   cfg.DNSSEC.ResignThreshold,
-				InitialJitter:     5 * time.Minute,
+				InitialJitter:     0,
 				FailureBackoffMin: 5 * time.Minute,
 				FailureBackoffMax: 6 * time.Hour,
 			}
@@ -200,18 +201,24 @@ func runServe(cmd *cobra.Command, args []string) error {
 				logger,
 			)
 
-			// Start scheduler in background with proper lifecycle management
+			// Only one controller runs the signature freshness scheduler at a
+			// time. The standby takes over when the leader exits or crashes.
+			leaderLock := filepath.Join(keyDirectory, ".scheduler-leader.lock")
 			wg.Add(1)
 			go func() {
 				defer wg.Done()
 				defer ticker.Stop()
-				if err := scheduler.Start(ctx); err != nil && err != context.Canceled {
+				err := service.RunLeaderElected(ctx, leaderLock, time.Second, logger, func(ctx context.Context) error {
+					return scheduler.Start(ctx)
+				})
+				if err != nil && err != context.Canceled {
 					logger.Error("Scheduler stopped with error", zap.Error(err))
 				}
 			}()
-			logger.Info("Scheduler started",
+			logger.Info("Scheduler started with leader election",
 				zap.Duration("check_interval", schedulerConfig.CheckInterval),
-				zap.Duration("resign_threshold", schedulerConfig.ResignThreshold))
+				zap.Duration("resign_threshold", schedulerConfig.ResignThreshold),
+				zap.String("leader_lock", leaderLock))
 		}
 	}
 

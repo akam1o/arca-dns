@@ -12,10 +12,9 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
-	"time"
 
+	"github.com/akam1o/arca-dns/internal/filelock"
 	"github.com/akam1o/arca-dns/pkg/model"
-	"github.com/gofrs/flock"
 	"github.com/miekg/dns"
 )
 
@@ -555,16 +554,9 @@ func (km *KeyManager) withZoneKeyLock(ctx context.Context, zone string, createDi
 		}
 	}
 
-	fileLock := flock.New(filepath.Join(zoneDir, ".lock"))
-	locked, err := fileLock.TryLockContext(ctx, 50*time.Millisecond)
+	fileLock, err := filelock.Acquire(ctx, filepath.Join(zoneDir, ".lock"))
 	if err != nil {
 		return fmt.Errorf("lock zone key directory: %w", err)
-	}
-	if !locked {
-		if err := ctx.Err(); err != nil {
-			return fmt.Errorf("lock zone key directory: %w", err)
-		}
-		return fmt.Errorf("lock zone key directory: lock not acquired")
 	}
 	defer func() {
 		if unlockErr := fileLock.Unlock(); unlockErr != nil && err == nil {

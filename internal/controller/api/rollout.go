@@ -41,6 +41,7 @@ type rollout struct {
 
 type rolloutControl struct {
 	mu      sync.RWMutex
+	dir     string
 	active  *rollout
 	invalid bool
 	inv     *inventory
@@ -48,6 +49,7 @@ type rolloutControl struct {
 
 func (a *assignments) registerRollout(protected, management *gin.RouterGroup, inv *inventory, validate gin.HandlerFunc) {
 	a.rollout.inv = inv
+	a.rollout.dir = a.dir
 	if err := a.restoreRollout(); err != nil {
 		a.handler.logger.Error("Cannot read rollout state", zap.Error(err))
 		a.rollout.invalid = true
@@ -61,24 +63,45 @@ func (a *assignments) registerRollout(protected, management *gin.RouterGroup, in
 }
 
 func (a *assignments) restoreRollout() error {
-	data, err := statefile.Read(a.dir, rolloutFile, rolloutLimit)
-	if err != nil || data == nil || bytes.Equal(data, []byte("null")) {
+	a.rollout.mu.Lock()
+	defer a.rollout.mu.Unlock()
+	return a.rollout.reloadLocked()
+}
+
+// reloadLocked refreshes the staged rollout from the shared assignment
+// directory. Callers must hold a.rollout.mu.
+func (rc *rolloutControl) reloadLocked() error {
+	data, err := statefile.Read(rc.dir, rolloutFile, rolloutLimit)
+	if err != nil {
+		rc.active = nil
+		rc.invalid = true
 		return err
 	}
+	rc.invalid = false
+	if data == nil || bytes.Equal(data, []byte("null")) {
+		rc.active = nil
+		return nil
+	}
 	if len(data) <= sha256.Size {
+		rc.active = nil
+		rc.invalid = true
 		return errors.New("truncated staged zone")
 	}
 	body := data[sha256.Size:]
 	sum := sha256.Sum256(body)
 	if !bytes.Equal(sum[:], data[:sha256.Size]) {
+		rc.active = nil
+		rc.invalid = true
 		return errors.New("staged zone checksum mismatch")
 	}
 	var r rollout
 	if json.Unmarshal(body, &r) != nil || model.ValidateZoneName(r.Name) != nil || r.Name != model.NormalizeZoneName(r.Name) ||
 		r.Site == "" || r.Base == "" || r.Version == "" || r.Serial == 0 || len(r.Records) == 0 || r.Artifact == "" || r.Started.IsZero() || r.Expires.IsZero() {
+		rc.active = nil
+		rc.invalid = true
 		return errors.New("invalid staged zone")
 	}
-	a.rollout.active = &r
+	rc.active = &r
 	return nil
 }
 
@@ -90,9 +113,9 @@ func (a *assignments) guardMutation(c *gin.Context) {
 	if c.Request.Method == http.MethodGet || c.Request.Method == http.MethodHead || c.Param("name") == "" {
 		return
 	}
-	a.rollout.mu.RLock()
-	defer a.rollout.mu.RUnlock()
-	if a.rollout.invalid {
+	a.rollout.mu.Lock()
+	defer a.rollout.mu.Unlock()
+	if err := a.rollout.reloadLocked(); err != nil {
 		assignmentError(c)
 		return
 	}
@@ -104,9 +127,9 @@ func (a *assignments) guardMutation(c *gin.Context) {
 }
 
 func (a *assignments) selectCandidate(c *gin.Context, site string) {
-	a.rollout.mu.RLock()
-	defer a.rollout.mu.RUnlock()
-	if a.rollout.invalid {
+	a.rollout.mu.Lock()
+	defer a.rollout.mu.Unlock()
+	if err := a.rollout.reloadLocked(); err != nil {
 		assignmentError(c)
 		return
 	}
@@ -136,8 +159,24 @@ func (a *assignments) startRollout(c *gin.Context) {
 		c.JSON(400, model.NewAPIError(model.ErrorCodeInvalidInput, "Invalid number of record changes"))
 		return
 	}
+	rolloutLock, err := statefile.AcquireLock(c.Request.Context(), a.dir, ".rollout.lock")
+	if err != nil {
+		assignmentError(c)
+		return
+	}
+	defer rolloutLock.Unlock()
+	assignmentLock, err := statefile.AcquireLock(c.Request.Context(), a.dir, ".assignment-"+req.Site+".lock")
+	if err != nil {
+		assignmentError(c)
+		return
+	}
+	defer assignmentLock.Unlock()
 	a.rollout.mu.Lock()
 	defer a.rollout.mu.Unlock()
+	if err := a.rollout.reloadLocked(); err != nil {
+		assignmentError(c)
+		return
+	}
 	h := a.handler
 	if a.rollout.invalid || h.signingService == nil {
 		assignmentError(c)
@@ -207,8 +246,12 @@ func (a *assignments) startRollout(c *gin.Context) {
 }
 
 func (a *assignments) rolloutStatus(c *gin.Context) {
-	a.rollout.mu.RLock()
-	defer a.rollout.mu.RUnlock()
+	a.rollout.mu.Lock()
+	defer a.rollout.mu.Unlock()
+	if err := a.rollout.reloadLocked(); err != nil {
+		assignmentError(c)
+		return
+	}
 	if r := a.currentRollout(c); r != nil {
 		a.writeRollout(c, r)
 	}
@@ -247,9 +290,13 @@ func (a *assignments) canPromote(r *rollout) bool {
 		return false
 	}
 	found := false
-	for _, n := range inv.nodes {
+	for i := range inv.nodes {
+		n := &inv.nodes[i]
 		if n.Site != r.Site {
 			continue
+		}
+		if err := inv.refreshNodeLocked(n); err != nil {
+			return false
 		}
 		found = true
 		// Health and reconciliation run independently. Require a fresh check
@@ -274,8 +321,18 @@ func (r *rollout) healthy(p *model.NodeReport, received *time.Time, revision str
 
 func (a *assignments) finishRollout(promote bool) gin.HandlerFunc {
 	return func(c *gin.Context) {
+		rolloutLock, err := statefile.AcquireLock(c.Request.Context(), a.dir, ".rollout.lock")
+		if err != nil {
+			assignmentError(c)
+			return
+		}
+		defer rolloutLock.Unlock()
 		a.rollout.mu.Lock()
 		defer a.rollout.mu.Unlock()
+		if err := a.rollout.reloadLocked(); err != nil {
+			assignmentError(c)
+			return
+		}
 		r := a.currentRollout(c)
 		if r == nil {
 			return

@@ -4,9 +4,12 @@ api:
   # Optional: assign one distinct agent-role API key name per node.
   # nodes:
   #   - {id: dns-01, site: east, principal: agent, labels: {os: debian}}
-  # Optional single-controller maintenance store. See docs/api.md before enabling.
+  # Optional maintenance store. Share this directory between controllers for HA.
+  # See docs/api.md before enabling.
   # maintenance_dir: /var/lib/arca-dns/maintenance
-  # Global switch: requires site-aware agents. See docs/api.md before enabling.
+  # Global switch: requires site-aware agents. Share between controllers for HA;
+  # also holds node report state under .nodes and the staged .rollout file.
+  # See docs/api.md before enabling.
   # assignment_dir: /var/lib/arca-dns/assignments
   listen: "0.0.0.0:8080"
   # HMAC key for X-Zone-Signature on signed zone artifacts.
@@ -76,6 +79,7 @@ backend:
     request_timeout: "10s"
 
 storage:
+  # For multiple controllers, place this on shared storage at the same path.
   artifact_directory: "/var/lib/arca-dns/artifacts"
   # storage.key_directory is a deprecated alias; use dnssec.key_directory.
   max_versions_per_zone: 10
@@ -83,6 +87,8 @@ storage:
 dnssec:
   enabled: true
   algorithm: 13 # 13=ECDSA-P256, 8=RSA-SHA256
+  # Shared storage with advisory locks for multiple controllers. Pre-provision
+  # the master key or set the same ARCA_DNS_MASTER_KEY on all controllers.
   key_directory: "/var/lib/arca-dns/keys"
   signature_validity: "720h" # 30d
   signature_inception: "1h"

@@ -439,3 +439,53 @@ identical `lab.test.zone` SHA-256 hashes
 (`402d43ef…f465fdc`) and `is_stale:false`. We then restored the one-hour
 offline window and restarted both agents; alerts cleared and
 `ecmp.sh check both` passed.
+
+## v0.11.0 controller high-availability lab
+
+On 2026-12-24 we added two fresh Debian 13 guests on Proxmox `pve01`
+(`192.168.1.11`, VM IDs 145–146): `arca-v11-ctrl1` (`192.168.1.183`) and
+`arca-v11-ctrl2` (`192.168.1.115`). Both ran the `0.10.1-next` snapshot built
+from `feature/v0.11-controller-ha` with identical controller YAML, API keys,
+artifact signature key and DNSSEC master key. PostgreSQL 17 on ctrl1 served
+the shared zone database; ctrl1 exported NFSv4 at `/var/lib/arca-dns/shared`
+with `artifacts`, `keys`, `assignments` and `maintenance` subdirectories shared
+by both controllers. Both controllers ran as the `arca-dns` service user and
+the shared mount lived under `/var/lib/arca-dns` so the packaged
+`ProtectSystem=strict` unit could write it.
+
+The lab found two shared-filesystem requirements: Linux NFSv4 `flock()` was
+client-local (both controllers acquired the scheduler lock), so the controller
+uses POSIX `fcntl` record locks for signing, key generation, scheduler
+leadership and control-state writes; and the NFS client cached negative
+directory lookups, so the client mount used `lookupcache=none,actimeo=0` to
+make state written by one controller immediately visible to the other. Both
+requirements are documented in `docs/api.md` and `docs/deployment.md`.
+
+Verified against the two controllers:
+
+- Zone create on ctrl1 was immediately readable from ctrl2, and both served
+  byte-identical signed artifacts. Two concurrent zone updates with the same
+  ETag produced one 200 and one 409, serial `2026122401 -> 2026122402`, one
+  shared artifact per committed version (the losing controller removed its
+  uncommitted artifact).
+- Assignments and maintenance policies written on one controller were read
+  and acknowledged by the other. Concurrent assignment updates with the same
+  ETag produced one 200 and one 412; both agreed on the new revision. A node
+  report sent to ctrl2 returned ctrl1's maintenance policy in
+  `X-Arca-Node-Policy`, and ctrl1 listed the same recent report.
+- A rollout staged on ctrl1 was visible on ctrl2. Two canary reports split
+  between controllers made `ready:true` on both; promotion on ctrl2 produced
+  serial `2026122404` and both controllers agreed with the rollout cleared.
+  For a second rollout we stopped ctrl2, promoted via ctrl1 (serial
+  `2026122405 -> 2026122406`), restarted ctrl2 and verified it saw the same
+  zone, assignment revision and no active rollout.
+- The scheduler leader was ctrl1. Stopping ctrl1 at 17:33:29 caused ctrl2 to
+  log `Acquired scheduler leadership` within a second; at 17:34:16 ctrl2
+  re-signed `ha.test.` (serial `2026122406 -> 2026122407`). Restarting ctrl1
+  left ctrl2 as leader and both controllers agreed on the new serial/version.
+- We created an 8002-record `big.test.` zone on ctrl1, started an update on
+  ctrl1 and SIGKILLed its controller process during signing. ctrl2 still saw
+  the unchanged serial `2026122401` and version (no partial state). Retrying
+  the update on ctrl2 succeeded with serial `2026122402`; ctrl1 restarted and
+  agreed on the version/serial, and both served an identical 4,297,843-byte
+  signed artifact (SHA-256 `712844a0…f6de7d5`).

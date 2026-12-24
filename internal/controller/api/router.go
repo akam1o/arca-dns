@@ -89,7 +89,10 @@ func SetupAPIRouter(handler *Handler, cfg *config.APIConfig, logger *zap.Logger)
 	authEnabled := cfg != nil && cfg.Auth.Enabled
 	var inv *inventory
 	if authEnabled && len(cfg.Nodes) > 0 {
-		inv = &inventory{now: time.Now, dir: cfg.MaintenanceDir}
+		inv = &inventory{now: time.Now, dir: cfg.MaintenanceDir, stateDir: cfg.AssignmentDir}
+		if err := inv.ensureNodeStateDir(); err != nil {
+			logger.Error("Cannot prepare shared node state directory", zap.Error(err))
+		}
 		for _, node := range cfg.Nodes {
 			inv.nodes = append(inv.nodes, nodeView{NodeConfig: node})
 		}

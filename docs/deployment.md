@@ -241,6 +241,27 @@ backend:
     pull_interval: "1m"
 ```
 
+### Controller high availability
+
+Two controllers can share a PostgreSQL, MySQL or etcd backend and a shared
+filesystem mounted at the same paths on both hosts:
+
+- `storage.artifact_directory` and `dnssec.key_directory` (shared filesystem
+  with working advisory locks; pre-provision the DNSSEC master key or pass the
+  same `ARCA_DNS_MASTER_KEY` to both controllers)
+- `api.assignment_dir` and `api.maintenance_dir` when those features are
+  enabled (shared filesystem; contains assignments, `.rollout`, `.nodes` and
+  maintenance policies). On NFS mounts use `lookupcache=none,actimeo=0` so
+  updates are immediately visible across controllers.
+
+Use identical API keys, artifact signature keys and DNSSEC settings, keep
+clocks synchronized, and place a load balancer or reverse proxy in front of
+the controllers. The controllers serialize signing, assignments, node reports,
+rollout promotion and maintenance writes with file locks; the DNSSEC scheduler
+runs only on the controller holding `.scheduler-leader.lock` in the key
+directory. See [controller high availability](api.md#controller-high-availability)
+for consistency guarantees.
+
 ## DEB/RPM + systemd
 
 ### 1. Install Packages
