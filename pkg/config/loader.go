@@ -140,44 +140,27 @@ func sameConfigPath(a, b string) bool {
 // Priority: defaults < YAML file < environment variables
 func LoadAgentConfig(path string) (*AgentConfig, error) {
 	cfg := DefaultAgentConfig()
-
+	v := viper.New()
+	v.SetEnvPrefix("ARCA_DNS")
+	v.SetEnvKeyReplacer(strings.NewReplacer(".", "_"))
+	v.AutomaticEnv()
 	if path != "" {
-		v := viper.New()
 		v.SetConfigFile(path)
 		v.SetConfigType("yaml")
-
-		// Set environment variable prefix and enable automatic env binding
-		v.SetEnvPrefix("ARCA_DNS")
-		v.SetEnvKeyReplacer(strings.NewReplacer(".", "_"))
-		v.AutomaticEnv()
-
-		// Read config file
 		if err := v.ReadInConfig(); err != nil {
 			return nil, fmt.Errorf("load agent config: %w", err)
 		}
-
-		// Manually apply environment variables that need explicit binding.
-		bindAgentEnvVars(v)
-
-		// Unmarshal into config struct
-		if err := v.Unmarshal(cfg); err != nil {
-			return nil, fmt.Errorf("unmarshal agent config: %w", err)
-		}
-	} else {
-		// No config file, only apply environment variables
-		v := viper.New()
-		v.SetEnvPrefix("ARCA_DNS")
-		v.SetEnvKeyReplacer(strings.NewReplacer(".", "_"))
-		v.AutomaticEnv()
-
-		// Manually bind key environment variables
-		bindAgentEnvVars(v)
-
-		if err := v.Unmarshal(cfg); err != nil {
-			return nil, fmt.Errorf("unmarshal agent config from env: %w", err)
-		}
 	}
-
+	bindAgentEnvVars(v)
+	if err := v.Unmarshal(cfg); err != nil {
+		return nil, fmt.Errorf("unmarshal agent config: %w", err)
+	}
+	if cfg.BIRD.Enabled {
+		if v.IsSet("routing.backend") && cfg.Routing.Backend != "bird" {
+			return nil, fmt.Errorf("bird.enabled conflicts with routing.backend")
+		}
+		cfg.Routing.Backend = "bird"
+	}
 	// Validate configuration
 	if err := ValidateAgentConfig(cfg); err != nil {
 		return nil, err
@@ -924,6 +907,9 @@ func isPlaceholderSecret(value string) bool {
 
 // ValidateAgentConfig validates the agent configuration.
 func ValidateAgentConfig(cfg *AgentConfig) error {
+	if err := validateRouting(cfg); err != nil {
+		return err
+	}
 	if cfg.Controller.Site != "" {
 		if !nodeIdentifier.MatchString(cfg.Controller.Site) || cfg.Controller.NodeID == "" || cfg.Controller.AllowPlaintextAPIKey {
 			return fmt.Errorf("controller.site requires a valid site, controller.node_id and allow_plaintext_api_key=false")
@@ -933,8 +919,8 @@ func ValidateAgentConfig(cfg *AgentConfig) error {
 		}
 	}
 	if cfg.Controller.MaintenanceDir != "" {
-		if !cfg.BIRD.Enabled || cfg.Controller.NodeID == "" {
-			return fmt.Errorf("controller.maintenance_dir requires bird.enabled and controller.node_id")
+		if !cfg.RoutingEnabled() || cfg.Controller.NodeID == "" {
+			return fmt.Errorf("controller.maintenance_dir requires routing.enabled or bird.enabled and controller.node_id")
 		}
 		if err := validateAbsoluteLocalPath("controller.maintenance_dir", cfg.Controller.MaintenanceDir); err != nil {
 			return err
@@ -962,8 +948,8 @@ func ValidateAgentConfig(cfg *AgentConfig) error {
 	if err := validateAgentBIRDConfig(&cfg.BIRD); err != nil {
 		return err
 	}
-	if cfg.BIRD.Enabled && len(cfg.BIRD.PrefixPolicies) > 0 && cfg.Sync.MaxOfflineDuration <= 0 {
-		return fmt.Errorf("bird.prefix_policies requires sync.max_offline_duration")
+	if cfg.RoutingEnabled() && len(cfg.PrefixPolicies()) > 0 && cfg.Sync.MaxOfflineDuration <= 0 {
+		return fmt.Errorf("prefix_policies requires sync.max_offline_duration")
 	}
 	if err := validateAgentSyncConfig(&cfg.Sync); err != nil {
 		return err
@@ -977,7 +963,7 @@ func ValidateAgentConfig(cfg *AgentConfig) error {
 	if err := validateAgentMetricsConfig(&cfg.Metrics); err != nil {
 		return err
 	}
-	if err := validateAgentHealthConfig(&cfg.Health, cfg.NSD.Enabled, cfg.Unbound.Enabled, cfg.BIRD.Enabled); err != nil {
+	if err := validateAgentHealthConfig(&cfg.Health, cfg.NSD.Enabled, cfg.Unbound.Enabled, cfg.RoutingEnabled()); err != nil {
 		return err
 	}
 	if err := validateLoggingConfig(&cfg.Logging); err != nil {
@@ -1083,6 +1069,39 @@ func validateAgentUnboundConfig(cfg *UnboundConfig) error {
 	return nil
 }
 
+func validateRouting(cfg *AgentConfig) error {
+	r := &cfg.Routing
+	switch r.Backend {
+	case "bird":
+		if r.Enabled {
+			if len(r.PrefixPolicies) != 0 || r.LocalAS != 0 {
+				return fmt.Errorf("use bird.* settings for routing.backend=bird")
+			}
+			cfg.BIRD.Enabled = true
+		}
+		return nil
+	case "frr":
+	default:
+		return fmt.Errorf("routing.backend must be frr or bird")
+	}
+	if !r.Enabled {
+		return nil
+	}
+	if cfg.BIRD.Enabled || r.LocalAS == 0 || len(r.PrefixPolicies) == 0 {
+		return fmt.Errorf("FRR requires routing.local_as, routing.prefix_policies and disabled BIRD")
+	}
+	if err := validateAbsoluteLocalPath("routing.socket_path", r.SocketPath); err != nil {
+		return err
+	}
+	if filepath.Base(r.SocketPath) == "bird.ctl" {
+		return fmt.Errorf("routing.socket_path must point to the FRR bgpd VTY, not bird.ctl")
+	}
+	if r.CommandTimeout <= 0 || r.StateMachine.FailureThreshold < 1 || r.StateMachine.RecoveryThreshold < 1 || r.StateMachine.MinStateDuration < 0 {
+		return fmt.Errorf("invalid routing.command_timeout or routing.state_machine")
+	}
+	return validatePolicies(r.PrefixPolicies, "routing")
+}
+
 func validateAgentBIRDConfig(cfg *BIRDConfig) error {
 	if !cfg.Enabled {
 		return nil
@@ -1123,22 +1142,33 @@ func validatePrefixPolicies(cfg *BIRDConfig) error {
 		(cfg.ProtocolName != "" && cfg.ProtocolName != "anycast_dns") {
 		return fmt.Errorf("bird.prefix_policies requires externally configured static protocols without global routing settings")
 	}
+	return validatePolicies(cfg.PrefixPolicies, "bird")
+}
+
+func validatePolicies(policies []BIRDPrefixPolicy, section string) error {
 	prefixes := make(map[netip.Prefix]bool)
 	protocols := make(map[string]bool)
-	for i, policy := range cfg.PrefixPolicies {
-		field := fmt.Sprintf("bird.prefix_policies[%d]", i)
+	for i, policy := range policies {
+		field := fmt.Sprintf("%s.prefix_policies[%d]", section, i)
 		prefix, err := netip.ParsePrefix(policy.Prefix)
 		if err != nil || prefix != prefix.Masked() || prefix.Addr().Is4In6() || prefixes[prefix] {
 			return fmt.Errorf("invalid or duplicate %s.prefix: %q", field, policy.Prefix)
 		}
 		prefixes[prefix] = true
-		if err := validateBIRDIdentifier(field+".protocol", policy.Protocol); err != nil {
-			return err
+		if section == "bird" {
+			if err := validateBIRDIdentifier(field+".protocol", policy.Protocol); err != nil {
+				return err
+			}
+			if protocols[policy.Protocol] {
+				return fmt.Errorf("%s requires a dedicated protocol", field)
+			}
+			protocols[policy.Protocol] = true
+		} else if policy.Protocol != "" || prefix.String() != policy.Prefix {
+			return fmt.Errorf("%s requires a canonical FRR prefix without protocol", field)
 		}
-		if protocols[policy.Protocol] || len(policy.RequiredZones) == 0 {
-			return fmt.Errorf("%s requires a dedicated protocol and non-empty required_zones", field)
+		if len(policy.RequiredZones) == 0 {
+			return fmt.Errorf("%s requires non-empty required_zones", field)
 		}
-		protocols[policy.Protocol] = true
 		seen := make(map[string]bool)
 		for j, name := range policy.RequiredZones {
 			zone := model.NormalizeZoneName(name)
@@ -1294,13 +1324,13 @@ func validateAgentHealthConfig(cfg *HealthConfig, nsdEnabled bool, unboundEnable
 		return nil
 	}
 	if !nsdEnabled && !unboundEnabled {
-		return fmt.Errorf("invalid bird.enabled: requires nsd.enabled or unbound.enabled for DNS health checks")
+		return fmt.Errorf("routing requires nsd.enabled or unbound.enabled for DNS health checks")
 	}
 	if strings.TrimSpace(cfg.TestRecord) == "" {
-		return fmt.Errorf("invalid health.test_record: required when BIRD is enabled")
+		return fmt.Errorf("invalid health.test_record: required when routing is enabled")
 	}
 	if healthTestRecordNeedsZone(cfg.TestRecord) && strings.TrimSpace(cfg.TestZone) == "" {
-		return fmt.Errorf("invalid health.test_zone: required when health.test_record is relative and BIRD is enabled")
+		return fmt.Errorf("invalid health.test_zone: required when health.test_record is relative and routing is enabled")
 	}
 	return nil
 }

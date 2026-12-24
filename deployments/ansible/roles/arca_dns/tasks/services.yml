@@ -1,4 +1,40 @@
 ---
+- name: Manage a dedicated FRR host with operator-supplied peers and filters
+  when: arca_frr_config | length > 0
+  block:
+    - name: Validate and install integrated FRR configuration
+      ansible.builtin.copy:
+        src: "{{ arca_frr_config if not arca_frr_bfd else omit }}"
+        content: >-
+          {{ lookup('ansible.builtin.file', arca_frr_config, rstrip=false) |
+             arca_frr_with_bfd(arca_bfd_interval_ms, arca_bfd_multiplier)
+             if arca_frr_bfd else omit }}
+        remote_src: "{{ arca_config_remote }}"
+        dest: /etc/frr/frr.conf
+        owner: frr
+        group: frr
+        mode: "0640"
+        validate: /usr/bin/vtysh -C -f %s
+      register: arca_frr_copy
+      no_log: true
+      diff: false
+
+    - name: Enable required FRR daemons
+      ansible.builtin.lineinfile:
+        path: /etc/frr/daemons
+        regexp: "^{{ item }}="
+        line: "{{ item }}=yes"
+      loop: "{{ ['bgpd', 'bfdd'] if arca_frr_bfd else ['bgpd'] }}"
+      register: arca_frr_daemons
+      diff: false
+
+    - name: Activate FRR
+      ansible.builtin.systemd_service:
+        name: frr
+        enabled: true
+        state: "{{ 'restarted' if arca_frr_copy.changed or arca_frr_daemons.changed else 'started' }}"
+      register: arca_frr_unit
+
 - name: Prepare NSD with an agent-owned zone include
   when: arca_nsd_config | length > 0
   block:
@@ -51,7 +87,11 @@
   block:
     - name: Check and install the BIRD configuration
       ansible.builtin.copy:
-        src: "{{ arca_bird_config }}"
+        src: "{{ arca_bird_config if not arca_bfd_interface else omit }}"
+        content: >-
+          {{ lookup('ansible.builtin.file', arca_bird_config, rstrip=false) |
+             arca_with_bfd(arca_bfd_interface, arca_bfd_interval_ms, arca_bfd_multiplier)
+             if arca_bfd_interface else omit }}
         remote_src: "{{ arca_config_remote }}"
         dest: "{{ arca_bird_destination }}"
         owner: root

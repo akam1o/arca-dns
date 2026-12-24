@@ -6,9 +6,11 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/akam1o/arca-dns/internal/agent/bird"
+	"github.com/akam1o/arca-dns/internal/agent/frr"
 	"github.com/gofrs/flock"
 	"github.com/spf13/cobra"
 )
@@ -47,10 +49,11 @@ func acquireRouteLock(path string, wait time.Duration) (*flock.Flock, error) {
 }
 
 func newRouteGuardCommand() *cobra.Command {
-	var path, socket string
+	var path, socket, backend string
+	var asn uint32
 	cmd := &cobra.Command{
-		Use:   "guard-routes --route-lock FILE PROTOCOL [PROTOCOL...]",
-		Short: "Withdraw dedicated Static protocols when no agent holds the host lock",
+		Use:   "guard-routes --route-lock FILE PREFIX [PREFIX...]",
+		Short: "Withdraw dedicated FRR networks or BIRD protocols when the agent lock is free",
 		Args:  cobra.MinimumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			lock, err := acquireRouteLock(path, 0)
@@ -61,6 +64,32 @@ func newRouteGuardCommand() *cobra.Command {
 				return err
 			}
 			defer lock.Close()
+			// Preserve existing invocations with only BIRD protocol names.
+			if !cmd.Flags().Changed("backend") && asn == 0 && !strings.Contains(args[0], "/") {
+				backend = "bird"
+			}
+			if backend == "frr" {
+				if socket == "" {
+					socket = "/run/frr/bgpd.vty"
+				}
+				var errs []error
+				for _, prefix := range args {
+					route, err := frr.NewRoute(socket, asn, prefix, 2*time.Second)
+					if err == nil {
+						err = route.ForceWithdrawRoutes(cmd.Context())
+					}
+					if err != nil {
+						errs = append(errs, err)
+					}
+				}
+				return errors.Join(errs...)
+			}
+			if backend != "bird" || asn != 0 {
+				return errors.New("expected FRR with --local-as or BIRD without it")
+			}
+			if socket == "" {
+				socket = "/run/bird/bird.ctl"
+			}
 			client, err := bird.NewClient(bird.ClientConfig{SocketPath: socket, Timeout: 2 * time.Second})
 			if err != nil {
 				return err
@@ -70,6 +99,8 @@ func newRouteGuardCommand() *cobra.Command {
 		},
 	}
 	cmd.Flags().StringVar(&path, "route-lock", "", "Existing host lock file shared with the agent")
-	cmd.Flags().StringVar(&socket, "socket", "/run/bird/bird.ctl", "Host BIRD socket")
+	cmd.Flags().StringVar(&backend, "backend", "frr", "Routing backend (frr or bird)")
+	cmd.Flags().Uint32Var(&asn, "local-as", 0, "FRR local AS")
+	cmd.Flags().StringVar(&socket, "socket", "", "Override host routing socket")
 	return cmd
 }

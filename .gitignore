@@ -31,6 +31,7 @@ go.work.sum
 .idea/
 .vscode/
 .cache/
+__pycache__/
 
 # Local build outputs (project binaries)
 /arca-dns-agent

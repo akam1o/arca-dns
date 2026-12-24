@@ -7,6 +7,13 @@ arca_config_remote: false
 # Optional complete host configs, managed only on agents when supplied.
 arca_nsd_config: ""
 arca_bird_config: ""
+arca_frr_config: ""
+arca_routing_backend: "{{ 'bird' if arca_bird_config else 'frr' }}"
+arca_frr_bfd: false
+arca_bfd_interface: ""
+arca_bfd_interval_ms: 200
+arca_bfd_multiplier: 3
+arca_routing_peers: []
 arca_assignments: false
 arca_maintenance: false
 arca_ready_url: "http://127.0.0.1:{{ '8080' if arca_component == 'controller' else '9090' }}/ready"

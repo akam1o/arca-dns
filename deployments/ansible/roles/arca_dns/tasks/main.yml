@@ -14,9 +14,28 @@
       - arca_expected_prefixes is sequence and arca_expected_prefixes is not string
       - arca_component == 'agent' or arca_expected_prefixes | length == 0
       - arca_component == 'agent' or (arca_bird_config == '' and arca_nsd_config == '')
+      - arca_routing_backend in ['frr', 'bird']
+      - not arca_bird_config or arca_routing_backend == 'bird'
+      - not arca_frr_config or (arca_component == 'agent' and arca_routing_backend == 'frr')
+      - arca_frr_bfd is boolean
+      - not arca_frr_bfd or (arca_frr_config | length > 0 and not arca_config_remote)
+      - arca_routing_peers is sequence and arca_routing_peers is not string and arca_routing_peers is not mapping
+      - not arca_routing_peers or (arca_component == 'agent' and arca_expected_prefixes | length > 0)
+      - arca_bfd_interface is string
+      - not arca_bfd_interface or (arca_bird_config | length > 0 and not arca_config_remote)
       - arca_retries | int > 0 and arca_delay | int >= 0
       - arca_ready_url.endswith('/ready')
       - arca_status_token == '' or arca_ready_url is match('^https://|^http://(127\.0\.0\.1|localhost|\[::1\])(:[0-9]+)?/')
+
+- name: Require explicit inventory peers and per-agent BGP sessions
+  ansible.builtin.assert:
+    that:
+      - item.host in groups['all']
+      - item.backend | default('frr') in ['frr', 'bird']
+      - item.backend | default('frr') != 'bird' or item.protocol is match('^[A-Za-z_][A-Za-z0-9_]*$')
+      - item.neighbor is string and item.neighbor | length > 0
+      - item.socket | default('/run/bird/bird.ctl') is match('^/')
+  loop: "{{ arca_routing_peers }}"
 
 - name: Protect the deployment cache
   ansible.builtin.file:
@@ -60,7 +79,7 @@
   ansible.builtin.command:
     argv: [dpkg-query, -W, '-f=${db:Status-Status}', "{{ item }}"]
     expand_argument_vars: false
-  loop: [nsd, unbound, bird2]
+  loop: [nsd, unbound, "{{ arca_router_package }}"]
   register: arca_deb_dependencies
   changed_when: false
   failed_when: arca_deb_dependencies.rc not in [0, 1]
@@ -68,7 +87,7 @@
 
 - name: Bootstrap missing Debian packages without starting stock daemons
   ansible.builtin.apt:
-    name: [nsd, unbound, bird2]
+    name: [nsd, unbound, "{{ arca_router_package }}"]
     state: present
     update_cache: true
     policy_rc_d: 101
@@ -101,7 +120,7 @@
 
 - name: Install RPM dependencies from configured trusted repositories
   ansible.builtin.dnf:
-    name: [nsd, unbound, bird]
+    name: [nsd, unbound, "{{ arca_router_package }}"]
     state: present
   when: arca_extension == 'rpm'
 
@@ -111,6 +130,7 @@
     state: present
     disablerepo: "*"
     disable_gpg_check: true
+    install_weak_deps: false
     allow_downgrade: false
   when: arca_extension == 'rpm'
   register: arca_rpm
@@ -153,7 +173,7 @@
     owner: root
     group: bird
     mode: "0750"
-  when: arca_component == 'agent' and arca_extension == 'rpm'
+  when: arca_component == 'agent' and arca_extension == 'rpm' and arca_routing_backend == 'bird'
 
 - name: Validate configuration before atomic replacement
   ansible.builtin.copy:
@@ -176,7 +196,7 @@
 
 - name: Configure host DNS and routing when explicitly requested
   ansible.builtin.import_tasks: services.yml
-  when: arca_component == 'agent' and (arca_nsd_config | length > 0 or arca_bird_config | length > 0)
+  when: arca_component == 'agent' and (arca_nsd_config | length > 0 or arca_bird_config | length > 0 or arca_frr_config | length > 0)
 
 - name: Read the last successfully started deployment
   ansible.builtin.stat:
@@ -197,6 +217,7 @@
     state: >-
       {{ 'restarted' if arca_deb.changed or arca_rpm.changed or arca_config_copy.changed
          or arca_nsd_unit.changed | default(false) or arca_bird_unit.changed | default(false)
+         or arca_frr_unit.changed | default(false)
          or arca_applied.stat.checksum | default('') != arca_fingerprint | hash('sha256')
          else 'started' }}
 
@@ -239,6 +260,22 @@
   retries: "{{ arca_retries }}"
   delay: "{{ arca_delay }}"
   when: arca_verify_argv | length > 0
+
+- name: Require each peer to receive all prefixes from this agent
+  arca_routing_peer:
+    backend: "{{ item.backend | default('frr') }}"
+    socket: "{{ item.socket | default('/run/bird/bird.ctl') }}"
+    protocol: "{{ item.protocol | default(omit) }}"
+    neighbor: "{{ item.neighbor }}"
+    prefixes: "{{ arca_expected_prefixes }}"
+    bfd: "{{ arca_frr_bfd or arca_bfd_interface | length > 0 }}"
+  delegate_to: "{{ item.host }}"
+  become: false
+  loop: "{{ arca_routing_peers }}"
+  register: arca_peer
+  until: arca_peer is succeeded
+  retries: "{{ arca_retries }}"
+  delay: "{{ arca_delay }}"
 
 - name: Record the verified deployment
   ansible.builtin.copy:

@@ -1,13 +1,13 @@
-# Optional host guard for BIRD Static protocols
+# Optional host guard for FRR and BIRD
 
 [日本語](README.ja.md)
 
-SIGKILL leaves host BIRD running. On dedicated Linux nodes with prefix
+SIGKILL leaves the routing daemon running. On dedicated Linux nodes with prefix
 policies, `daemon --route-lock` holds an exclusive local file lock while
-controlling BIRD. The kernel releases it on exit. Every two seconds after
+controlling routes. The kernel releases it on exit. Every two seconds after
 the previous check finishes, the host timer runs `guard-routes`. If the lock
-is busy it exits without contacting BIRD. Otherwise it holds the lock while
-checking and disabling the named Static protocols, including when the
+is busy it exits without contacting the daemon. Otherwise it holds the lock while
+withdrawing dedicated networks or Static protocols, including when the
 controller or Kubernetes API is unavailable. The guard never enables routes.
 The agent waits up to five seconds for the lock before failing startup.
 
@@ -15,20 +15,18 @@ The agent waits up to five seconds for the lock before failing startup.
 
 1. Check peer withdrawal and another site's DNS. Stop the old agent. Install
    a trusted `/usr/bin/arca-dns-agent` supporting both commands on the host
-   and use the same version in the edge image. Use the standard BIRD socket
-   `/run/bird/bird.ctl` or adapt `--socket` in the unit. Only the host guard
-   needs its own list of protocol names; it reads no agent credentials.
-2. Run as root from this directory. Replace `lab_dns` with **all** dedicated
-   `bird.prefix_policies[].protocol` names, space separated. Keep them disabled
-   at boot. Never share them with other controllers or change their type
-   while the guard is active.
+   and use the same version in the edge image. The guard reads no agent credentials.
+2. Run as root from this directory. Match the FRR AS and **all** managed prefixes.
+   For legacy BIRD change the lock group and unit `SupplementaryGroups` to `bird`
+   and use `PROTOCOLS="lab_dns"` instead of `ROUTE_ARGS`, listing all dedicated
+   disabled-at-boot Static protocols. Match the socket with `--socket` if needed.
 
    ```sh
    # First install only. Never replace the inode while either process runs.
    if [ ! -e /etc/arca-dns-route.lock ]; then
-     install -o root -g bird -m 0440 /dev/null /etc/arca-dns-route.lock
+     install -o root -g frrvty -m 0440 /dev/null /etc/arca-dns-route.lock
    fi
-   echo 'PROTOCOLS="lab_dns"' > /etc/arca-route-guard.conf
+   echo 'ROUTE_ARGS="--backend frr --local-as 65001 192.0.2.53/32"' > /etc/arca-route-guard.conf
    install -m 0644 arca-route-guard.{service,timer} /etc/systemd/system/
    ```
 

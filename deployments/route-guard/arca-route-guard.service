@@ -1,15 +1,16 @@
 [Unit]
-Description=Withdraw orphaned arca-dns Static protocols
-After=bird.service
+Description=Withdraw orphaned arca-dns routes
+After=frr.service bird.service
 # The timer already limits execution to one run per two seconds.
 StartLimitIntervalSec=0
 
 [Service]
 Type=oneshot
 DynamicUser=yes
-SupplementaryGroups=bird
+SupplementaryGroups=frrvty
+Environment="ROUTE_ARGS=" "PROTOCOLS="
 EnvironmentFile=/etc/arca-route-guard.conf
-ExecStart=/usr/bin/arca-dns-agent guard-routes --route-lock /etc/arca-dns-route.lock $PROTOCOLS
+ExecStart=/usr/bin/arca-dns-agent guard-routes --route-lock /etc/arca-dns-route.lock $ROUTE_ARGS $PROTOCOLS
 NoNewPrivileges=yes
 ProtectSystem=strict
 ProtectHome=yes

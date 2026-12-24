@@ -27,7 +27,7 @@ spec:
         runAsNonRoot: true
         runAsUser: 65532
         runAsGroup: 65532
-        # Replace with the host NSD and BIRD socket GIDs.
+        # Replace with the host NSD and FRR socket GIDs.
         supplementalGroups: [104, 106]
         seccompProfile:
           type: RuntimeDefault
@@ -50,7 +50,7 @@ spec:
           volumeMounts:
             - {name: config, mountPath: /etc/arca-dns/agent.yaml, readOnly: true}
             - {name: nsd, mountPath: /run/nsd, readOnly: true}
-            - {name: bird, mountPath: /run/bird, readOnly: true}
+            - {name: routing, mountPath: /run/frr/bgpd.vty, readOnly: true}
             - {name: zones, mountPath: /var/lib/nsd/zones}
             - {name: include, mountPath: /etc/nsd/arca}
             - {name: maintenance, mountPath: /var/lib/arca-agent-maintenance}
@@ -59,8 +59,8 @@ spec:
           hostPath: {path: /etc/arca-edge/agent.yaml, type: File}
         - name: nsd
           hostPath: {path: /run/nsd, type: Directory}
-        - name: bird
-          hostPath: {path: /run/bird, type: Directory}
+        - name: routing
+          hostPath: {path: /run/frr/bgpd.vty, type: Socket}
         - name: zones
           hostPath: {path: /var/lib/nsd/zones, type: Directory}
         - name: include

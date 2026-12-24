@@ -61,7 +61,8 @@ type AgentConfig struct {
 	// Unbound configuration
 	Unbound UnboundConfig `mapstructure:"unbound"`
 
-	// BIRD configuration
+	Routing RoutingConfig `mapstructure:"routing"`
+	// Legacy BIRD configuration
 	BIRD BIRDConfig `mapstructure:"bird"`
 
 	// DNSTap configuration
@@ -534,6 +535,27 @@ type BIRDPrefixPolicy struct {
 	RequiredZones []string `mapstructure:"required_zones"`
 }
 
+// RoutingConfig selects the routing backend. FRR owns only the listed network
+// statements in the default VRF, never the peer or persistent configuration.
+type RoutingConfig struct {
+	Backend        string                 `mapstructure:"backend"`
+	Enabled        bool                   `mapstructure:"enabled"`
+	LocalAS        uint32                 `mapstructure:"local_as"`
+	SocketPath     string                 `mapstructure:"socket_path"`
+	CommandTimeout time.Duration          `mapstructure:"command_timeout"`
+	PrefixPolicies []BIRDPrefixPolicy     `mapstructure:"prefix_policies"`
+	StateMachine   BIRDStateMachineConfig `mapstructure:"state_machine"`
+}
+
+func (c *AgentConfig) RoutingEnabled() bool { return c.BIRD.Enabled || c.Routing.Enabled }
+
+func (c *AgentConfig) PrefixPolicies() []BIRDPrefixPolicy {
+	if c.BIRD.Enabled {
+		return c.BIRD.PrefixPolicies
+	}
+	return c.Routing.PrefixPolicies
+}
+
 // BIRDConfig configures BIRD BGP integration.
 type BIRDConfig struct {
 	// Enabled enables BIRD integration
@@ -931,6 +953,10 @@ func DefaultAgentConfig() *AgentConfig {
 				NSDPort:    5353,
 			},
 			ReloadTimeout: 10 * time.Second,
+		},
+		Routing: RoutingConfig{
+			Backend: "frr", SocketPath: "/run/frr/bgpd.vty", CommandTimeout: 5 * time.Second,
+			StateMachine: BIRDStateMachineConfig{FailureThreshold: 3, RecoveryThreshold: 3, MinStateDuration: 30 * time.Second},
 		},
 		BIRD: BIRDConfig{
 			Enabled:        false, // Disabled by default, must be configured

@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1.7
 
-FROM --platform=$BUILDPLATFORM golang:1.26.3 AS build
+FROM --platform=$BUILDPLATFORM golang:1.26.12 AS build
 ARG TARGETOS TARGETARCH
 ARG VERSION=dev
 ARG COMMIT=none
@@ -26,6 +26,7 @@ COPY --from=build --chown=65532:65532 /out/agent-state /var/lib/arca-dns
 ENV ARCA_DNS_NSD_ENABLED=false \
     ARCA_DNS_UNBOUND_ENABLED=false \
     ARCA_DNS_BIRD_ENABLED=false \
+    ARCA_DNS_ROUTING_ENABLED=false \
     ARCA_DNS_DNSTAP_ENABLED=false \
     ARCA_DNS_NSD_ZONE_DIRECTORY=/var/lib/arca-dns/zones \
     ARCA_DNS_METRICS_LISTEN=127.0.0.1:9090
