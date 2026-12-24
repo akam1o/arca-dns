@@ -1,0 +1,15 @@
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: arca-dns-agent
+spec:
+  template:
+    spec:
+      containers:
+        - name: agent
+          args: [daemon, --config, /etc/arca-dns/agent.yaml, --route-lock, /etc/arca-dns-route.lock]
+          volumeMounts:
+            - {name: route-lock, mountPath: /etc/arca-dns-route.lock, readOnly: true}
+      volumes:
+        - name: route-lock
+          hostPath: {path: /etc/arca-dns-route.lock, type: File}

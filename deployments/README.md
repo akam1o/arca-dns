@@ -4,6 +4,7 @@ This directory contains deployment-related assets for arca-dns.
 
 Primary targets:
 
+- `deployments/route-guard/`: [optional SIGKILL recovery](route-guard/README.md) for systemd and Kubernetes agents
 - `deployments/ansible/`: rolling DEB/RPM deployment to VMs and bare metal
 - `deployments/compose/`: Docker Compose examples
 - `deployments/kubernetes/`: controller manifests and an [edge agent DaemonSet](kubernetes/agent/README.md)
