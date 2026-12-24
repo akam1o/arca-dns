@@ -1,0 +1,196 @@
+#!/bin/bash
+# Temporary overlay for the disposable three-guest lab. Run as root.
+set -euo pipefail
+case $(hostname -s) in
+  arca-dns-lab-deb) id=1; conf=/etc/bird/bird.conf ;;
+  arca-dns-lab-rpm) id=2; conf=/etc/bird.conf ;;
+  arca-dns-lab-ctrl) id=0 ;;
+  *) exit 1 ;;
+esac
+test "$(id -u)" = 0
+dir=/run/arca-ecmp
+edge() { ip netns exec arca-edge "$@"; }
+client() { ip netns exec arca-client "$@"; }
+vip=192.0.2.53
+query() {
+  local ans
+  ans=$(client dig +tries=1 +time=1 +nsid +norecurse "$1" "@$vip" www.lab.test. A) || return 1
+  grep -Eq 'flags:.* aa[ ;]' <<<"$ans" || return 1
+  grep -Eq '^www\.lab\.test\..*IN[[:space:]]+A[[:space:]]+192\.0\.2\.80$' <<<"$ans" || return 1
+  grep '^; NSID:' <<<"$ans" | grep -oE 'site[12]'
+}
+case ${1:-} in
+  key)
+    for iface in arca1 arca2; do
+      if ip link show "$iface" &>/dev/null; then exit 1; fi
+    done
+    if [[ $id == 0 ]]; then
+      if ip netns list | grep -Eq '^arca-(edge|client)( |$)'; then exit 1; fi
+    else
+      if nft list table ip arca_ecmp &>/dev/null; then exit 1; fi
+      for unit in nsd bird; do
+        test ! -e "/etc/$unit/arca-ecmp.conf"
+        test ! -e "/run/systemd/system/$unit.service.d/arca-ecmp.conf"
+      done
+    fi
+    umask 077
+    mkdir "$dir"
+    wg genkey >"$dir/key"
+    wg pubkey <"$dir/key"
+    exit ;;
+esac
+test -s "$dir/key"
+case $1 in
+  edge)
+    test "$id" = 0
+    test "$#" = 5
+    ip netns add arca-edge
+    ip netns add arca-client
+    edge ip link set lo up
+    client ip link set lo up
+    edge ip link add downstream type veth peer name upstream netns arca-client
+    edge ip addr add 198.18.0.1/30 dev downstream
+    edge ip link set downstream up
+    client ip addr add 198.18.0.2/30 dev upstream
+    client ip link set upstream up
+    client ip route add "$vip/32" via 198.18.0.1
+    edge sysctl -q -w net.ipv4.ip_forward=1 net.ipv4.fib_multipath_hash_policy=1
+    cat >"$dir/bird.conf" <<'EOF'
+router id 198.18.0.1;
+protocol device {}
+protocol kernel {
+  merge paths on;
+  ipv4 { import none; export where source = RTS_BGP && net = 192.0.2.53/32; };
+}
+EOF
+    shift
+    for n in 1 2; do
+      # The UDP socket stays in the guest; plaintext lives only in arca-edge.
+      ip link add "arca$n" type wireguard
+      wg set "arca$n" private-key "$dir/key" peer "$1" endpoint "$2:51953" \
+        allowed-ips "198.18.$n.2/32,$vip/32" persistent-keepalive 5
+      ip link set "arca$n" netns arca-edge
+      edge ip addr add "198.18.$n.1/30" dev "arca$n"
+      edge ip link set "arca$n" up
+      cat >>"$dir/bird.conf" <<EOF
+protocol bgp site$n {
+  local 198.18.$n.1 port 1179 as 64513;
+  neighbor 198.18.$n.2 port 1179 as 64511;
+  strict bind on;
+  connect retry time 1;
+  connect delay time 1;
+  ipv4 { import where net = $vip/32; export none; };
+}
+EOF
+      shift 2
+    done
+    edge bird -c "$dir/bird.conf" -s "$dir/bird.ctl" -P "$dir/bird.pid"
+    ;;
+  site)
+    test "$id" != 0
+    test "$#" = 2
+    nft -f - <<EOF
+create table ip arca_ecmp
+add chain ip arca_ecmp ingress { type filter hook input priority -100; policy accept; }
+add rule ip arca_ecmp ingress iifname != "arca$id" ip daddr { $vip, 198.18.$id.2 } drop
+EOF
+    ip link add "arca$id" type wireguard
+    wg set "arca$id" private-key "$dir/key" listen-port 51953 peer "$2" \
+      allowed-ips "198.18.$id.1/32,198.18.0.2/32"
+    ip addr add "198.18.$id.2/30" dev "arca$id"
+    ip addr add "$vip/32" dev "arca$id"
+    ip link set "arca$id" up
+    ip route add 198.18.0.2/32 dev "arca$id"
+    # Runtime bind mounts leave the packaged configuration intact on reboot.
+    install -m 0640 -g nsd /etc/nsd/nsd.conf /etc/nsd/arca-ecmp.conf
+    sed -i "/^server:/a\\  ip-address: $vip@53\\n  nsid: ascii_site$id" /etc/nsd/arca-ecmp.conf
+    nsd-checkconf /etc/nsd/arca-ecmp.conf
+    install -m 0640 -g bird "$conf" /etc/bird/arca-ecmp.conf
+    cat >>/etc/bird/arca-ecmp.conf <<EOF
+protocol bgp edge {
+  local 198.18.$id.2 port 1179 as 64511;
+  neighbor 198.18.$id.1 port 1179 as 64513;
+  strict bind on;
+  connect retry time 1;
+  connect delay time 1;
+  ipv4 { import none; export where source = RTS_STATIC && net = $vip/32; };
+}
+EOF
+    bird -p -c /etc/bird/arca-ecmp.conf
+    for unit in nsd bird; do
+      target=/etc/nsd/nsd.conf
+      if [[ $unit == bird ]]; then target=$conf; fi
+      mkdir -p "/run/systemd/system/$unit.service.d"
+      printf '[Service]\nBindReadOnlyPaths=/etc/%s/arca-ecmp.conf:%s\n' "$unit" "$target" \
+        >"/run/systemd/system/$unit.service.d/arca-ecmp.conf"
+    done
+    systemctl daemon-reload
+    systemctl restart nsd bird arca-lab-receiver
+    systemctl restart arca-dns-agent
+    ;;
+  check)
+    test "$id" = 0
+    edge birdc -s "$dir/bird.ctl" show route
+    routes=$(edge ip route show "$vip/32")
+    echo "$routes"
+    case ${2:-both} in
+      both)
+        for n in 1 2; do
+          grep -Fq "nexthop via 198.18.$n.2 dev arca$n weight 1" <<<"$routes"
+        done ;;
+      site1|site2)
+        grep -Fq "$vip via 198.18.${2#site}.2 dev arca${2#site} proto bird" <<<"$routes" ;;
+      *) exit 1 ;;
+    esac
+    for transport in +notcp +tcp; do
+      echo "$transport"
+      for ((i=0; i<32; i++)); do
+        query "$transport"
+      done | sort | uniq -c | tee "$dir/counts"
+      case ${2:-both} in
+        both) test "$(wc -l <"$dir/counts")" = 2 ;;
+        site1|site2) grep -Eq "^[[:space:]]*32 $2$" "$dir/counts" ;;
+        *) exit 1 ;;
+      esac
+    done
+    ;;
+  monitor)
+    test "$id" = 0
+    touch "$dir/monitor"
+    for ((i=0; i<3000; i++)); do
+      [[ -e $dir/monitor ]] || break
+      for transport in +notcp +tcp; do
+        if site=$(query "$transport"); then
+          echo "$transport $site"
+        else
+          echo "$transport failed"
+        fi
+      done
+      sleep 0.1
+    done | sort | uniq -c | tee "$dir/results"
+    test -s "$dir/results"
+    if grep -q failed "$dir/results"; then exit 1; fi
+    ;;
+  clean)
+    if [[ $id == 0 ]]; then
+      if [[ -S $dir/bird.ctl ]]; then edge birdc -s "$dir/bird.ctl" down; fi
+      for ns in arca-client arca-edge; do
+        if ip netns list | grep -Eq "^$ns( |$)"; then ip netns del "$ns"; fi
+      done
+      for iface in arca1 arca2; do
+        if ip link show "$iface" &>/dev/null; then ip link del "$iface"; fi
+      done
+    else
+      rm -f /run/systemd/system/{nsd,bird}.service.d/arca-ecmp.conf
+      systemctl daemon-reload
+      systemctl restart nsd bird arca-lab-receiver
+      systemctl restart arca-dns-agent
+      if ip link show "arca$id" &>/dev/null; then ip link del "arca$id"; fi
+      if nft list table ip arca_ecmp &>/dev/null; then nft delete table ip arca_ecmp; fi
+      rm -f /etc/{nsd,bird}/arca-ecmp.conf
+    fi
+    rm -f "$dir"/{key,bird.conf,bird.pid,bird.ctl,counts,agent.sha,monitor,results}
+    rmdir "$dir"
+    ;;
+  *) exit 1 ;;
+esac
