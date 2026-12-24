@@ -95,3 +95,53 @@ and create `lab.test.` using the admin key. On each site:
    keeping the shared controller stopped until both sites have been checked.
    Both guests preserved their deadlines and returned REFUSED for the deleted
    zone after reboot. Restart the shared controller and check both sites online.
+
+## IPv4 Anycast forwarding and rolling updates
+
+Run `ecmp.sh` as root on the disposable shared-controller lab only. It restarts
+NSD, BIRD and the agent. Use the hostnames above and `arca-dns-lab-ctrl`.
+Install `wireguard-tools` and `iproute2` (`iproute` on AlmaLinux), `nftables`
+on both sites, and BIRD 2 and `bind9-dnsutils` on the Debian controller.
+Reserve `198.18.0.0/30`, `198.18.1.0/30`, `198.18.2.0/30` and `192.0.2.53/32`
+for this test. Require direct IPv4 connectivity from controller to sites
+on UDP 51953. Use fresh guests without other firewall rules or routing services.
+
+The controller guest hosts two network namespaces. `arca-client` sends DNS
+queries over a veth pair to `arca-edge`, where BIRD learns the same /32 over
+two eBGP sessions. Only that namespace enables IP forwarding, L4 ECMP hashing
+and BIRD kernel export. Each encrypted link carries one next hop. Site nftables
+rules restrict the test addresses to the corresponding WireGuard interface.
+NSD returns `site1` (Debian) or `site2` (AlmaLinux) in EDNS NSID.
+
+1. On each guest run `bash ecmp.sh key` once. Exchange the printed public keys
+   over the management connection. Private keys stay in `/run/arca-ecmp`.
+2. On each DNS site run `bash ecmp.sh site "$CTRL_PUBLIC_KEY"`. On the controller:
+
+   ```bash
+   bash ecmp.sh edge "$DEB_PUBLIC_KEY" "$DEB_IP" "$RPM_PUBLIC_KEY" "$RPM_IP"
+   bash ecmp.sh check both  # after BGP and health checks converge
+   ```
+
+3. Stop NSD on Debian. After withdrawal run `bash ecmp.sh check site2` on the
+   controller. Start NSD again and require `check both` before repeating on
+   AlmaLinux with `check site1`. Always restore NSD. Each check verifies the
+   kernel next hops and 32 authoritative A answers per transport, including
+   the expected NSIDs. The split varies with source ports.
+4. For a rolling update run `bash ecmp.sh monitor` on the controller in a
+   separate terminal. Stop only `arca-dns-agent` on one site. Require the
+   other site to pass the single-site check before installing the new package.
+   Verify the configuration checksum, start the agent, then require both
+   `check-vm.sh online` on the updated site and `ecmp.sh check both` on the
+   controller before touching its peer. If a check fails, stop the rollout.
+   Remove `/run/arca-ecmp/monitor` on the controller to finish sampling
+   (also bounded to 3,000 pairs). Any failed probe fails the monitor.
+5. Run `bash ecmp.sh clean` on all three guests, including after failures,
+   before reboot. Verify the sites with `bash check-vm.sh online`.
+
+On 2026-12-24 each NSD outage left one working path after convergence.
+Both sites resumed serving after recovery. During a separate rolling update
+from `0.8.3~next` to `0.8.3~next.1` (same application code, different snapshot
+version), 353 UDP and 353 TCP probes returned correct authoritative answers.
+This measures sampled availability during planned maintenance. It does not
+establish zero loss during unexpected failures, compatibility between different
+application revisions, or behavior on a physical router.
