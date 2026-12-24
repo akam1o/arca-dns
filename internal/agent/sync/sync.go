@@ -714,6 +714,23 @@ func (s *Syncer) GetZoneState(zoneName string) *ZoneSyncState {
 	return &stateCopy
 }
 
+// ReportSerials returns applied serials for small inventories without copying secret metadata.
+func (s *Syncer) ReportSerials() (int, map[string]uint32) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	count := len(s.zoneStates)
+	if count > model.MaxReportEntries {
+		return count, nil
+	}
+	serials := make(map[string]uint32, count)
+	for name, state := range s.zoneStates {
+		if !state.LastSync.IsZero() {
+			serials[name] = state.appliedSerial
+		}
+	}
+	return count, serials
+}
+
 // GetAllZoneStates returns all zone states.
 func (s *Syncer) GetAllZoneStates() map[string]*ZoneSyncState {
 	s.mu.RLock()

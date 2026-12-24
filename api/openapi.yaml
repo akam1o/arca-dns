@@ -40,6 +40,59 @@ tags:
     description: Health and status endpoints
 
 paths:
+  /nodes:
+    get:
+      tags: [health]
+      operationId: listNodes
+      summary: List configured nodes and their latest reports (admin only)
+      description: Enabled with api.nodes and authentication. Observations are local to one controller process.
+      responses:
+        '200':
+          description: Nodes in configuration order
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  nodes:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        id: {type: string}
+                        site: {type: string}
+                        labels: {type: object, additionalProperties: {type: string}}
+                        state: {type: string, enum: [unknown, recent, stale]}
+                        received_at: {type: string, format: date-time, nullable: true}
+                        report:
+                          description: Null until first observation
+                          type: object
+                          nullable: true
+                          allOf:
+                            - $ref: '#/components/schemas/NodeReport'
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+  /nodes/{id}/status:
+    put:
+      tags: [health]
+      operationId: reportNodeStatus
+      summary: Replace the latest observation using the assigned agent key
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: {type: string, pattern: '^[a-z0-9][a-z0-9_-]{0,62}$'}
+      requestBody:
+        required: true
+        description: Maximum 128 KiB
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/NodeReport'}
+      responses:
+        '204': {description: Report accepted}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
   /metrics:
     get:
       tags: [health]
@@ -1238,6 +1291,25 @@ components:
       description: Optional Bearer token for observability endpoints when observability.auth_token is configured.
 
   schemas:
+    NodeReport:
+      type: object
+      additionalProperties: false
+      required: [version, last_health_check, bgp_control_status]
+      properties:
+        version: {type: string, minLength: 1, maxLength: 128}
+        last_health_check: {type: string, format: date-time}
+        last_sync: {type: string, format: date-time}
+        is_stale: {type: boolean}
+        offline_restored: {type: boolean}
+        dns_healthy: {type: boolean}
+        data_valid: {type: boolean, nullable: true}
+        data_deadline: {type: string, format: date-time}
+        zone_count: {type: integer, minimum: 0}
+        failed_zones: {type: integer, minimum: 0}
+        soa_serials: {type: object, maxProperties: 128, additionalProperties: {type: integer, minimum: 0, maximum: 4294967295}}
+        bgp_control_status: {type: string, enum: [active, disabled, unknown]}
+        bgp_announced: {type: boolean, nullable: true}
+        bgp_prefixes: {type: object, maxProperties: 128, additionalProperties: {type: boolean}}
     Zone:
       type: object
       required:

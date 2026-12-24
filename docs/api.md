@@ -17,9 +17,29 @@ If API auth is enabled in the controller config, include an API key header on *p
 X-API-Key: <api-key>
 ```
 
-API keys must be assigned explicit roles with `api.auth.api_key_roles`. `admin` keys can access the management API; `agent` keys are limited to zone summary listing and signed artifact reads. `api.auth.allow_implicit_admin_roles` exists only for legacy migration from configs that omitted roles.
+API keys must be assigned explicit roles with `api.auth.api_key_roles`. `admin` keys can access the management API; `agent` keys can list zone summaries, read signed artifacts and optionally report their own status. `api.auth.allow_implicit_admin_roles` exists only for legacy migration from configs that omitted roles.
 
 Health/readiness/status endpoints (`/health`, `/ready`, `/status`) do not require auth. Health/readiness/status are served on the API listener. Metrics are served on the observability listener and require `Authorization: Bearer <observability.auth_token>` when `observability.auth_token` is configured.
+
+## Node inventory (opt-in)
+
+Enable authentication and configure `api.nodes` as in the controller example.
+Each entry needs a unique `id`, a `site`, and a dedicated `principal` matching
+an agent-role API key name. IDs and sites match `^[a-z0-9][a-z0-9_-]{0,62}$`.
+Labels are optional. On the agent set `controller.node_id` and the corresponding
+`controller.api_key`. Use HTTPS or a trusted loopback tunnel.
+
+- `PUT /nodes/:id/status` accepts only the assigned agent key (204). Reports
+  run every 10 seconds independently of synchronization. Failed samples are discarded.
+- `GET /nodes` requires admin. `state` is `unknown` until first receipt, `recent`
+  for 30 seconds, then `stale`. The last report remains visible. Treat stale values
+  as historical. `report.is_stale` describes the agent's sync freshness separately.
+  Inspect `last_health_check` for the age of the sampled health results.
+- Reports are self-reported and process-local. Restarting the controller resets
+  observations; configuration retains identities. No routing decision uses them.
+  `data_valid` and `bgp_announced` can be null when unavailable. SOA serials and
+  prefix maps are omitted independently above 128 entries. The zone count includes
+  tracked zones with failures. See OpenAPI for all fields.
 
 ## Data Model (Zone)
 

@@ -80,8 +80,18 @@ type AgentConfig struct {
 	Logging LoggingConfig `mapstructure:"logging"`
 }
 
+// NodeConfig binds a stable identity to one authenticated agent principal.
+type NodeConfig struct {
+	ID        string            `mapstructure:"id" json:"id"`
+	Site      string            `mapstructure:"site" json:"site"`
+	Labels    map[string]string `mapstructure:"labels" json:"labels,omitempty"`
+	Principal string            `mapstructure:"principal" json:"-"`
+}
+
 // APIConfig configures the controller's REST API server.
 type APIConfig struct {
+	Nodes []NodeConfig `mapstructure:"nodes"`
+
 	// Listen address (e.g., "0.0.0.0:8080")
 	Listen string `mapstructure:"listen"`
 
@@ -337,6 +347,9 @@ type StorageConfig struct {
 
 // ControllerClientConfig configures agent's connection to controller.
 type ControllerClientConfig struct {
+	// NodeID enables periodic status reports when non-empty.
+	NodeID string `mapstructure:"node_id"`
+
 	// URL is the controller API URL
 	URL string `mapstructure:"url"`
 

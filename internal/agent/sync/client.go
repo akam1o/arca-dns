@@ -1,6 +1,7 @@
 package sync
 
 import (
+	"bytes"
 	"context"
 	"crypto/hmac"
 	"crypto/sha256"
@@ -22,7 +23,32 @@ import (
 	"time"
 
 	"github.com/akam1o/arca-dns/pkg/config"
+	"github.com/akam1o/arca-dns/pkg/model"
 )
+
+// ReportNode sends one observation without retrying obsolete status.
+func (c *Client) ReportNode(ctx context.Context, report model.NodeReport) error {
+	body, err := json.Marshal(report)
+	if err != nil {
+		return err
+	}
+	endpoint := c.baseURL + "/api/v1/nodes/" + url.PathEscape(c.config.NodeID) + "/status"
+	req, err := http.NewRequestWithContext(ctx, http.MethodPut, endpoint, bytes.NewReader(body))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-API-Key", c.apiKey)
+	res, err := c.httpClient.Do(req)
+	if err != nil {
+		return err
+	}
+	defer res.Body.Close()
+	if res.StatusCode != http.StatusNoContent {
+		return fmt.Errorf("node report returned HTTP %d", res.StatusCode)
+	}
+	return nil
+}
 
 const (
 	listZonesPageLimit       = 1000

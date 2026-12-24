@@ -82,8 +82,9 @@ corrupt state and confirm that the node stays out of rotation.
 
 ## P2 — Manage sites and automate host deployment
 
-- Introduce stable site and node IDs, labels, and per-node reporting of applied
-  versions, sync time, serving health, data validity, and route state.
+- [Node inventory](docs/api.md#node-inventory-opt-in) is available with
+  configured IDs and labels. Two VM sites verified reporting of SOA serials,
+  sync time, DNS health, data validity and route state, including stale reports.
 - Define zone assignment by site, including a default for existing agents.
   Distinguish an explicit removal from an incomplete controller response.
 - Support canary updates at one site, a pause before wider rollout, rollback,

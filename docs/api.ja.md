@@ -17,9 +17,28 @@ controller 設定で API 認証を有効にしている場合、*保護された
 X-API-Key: <api-key>
 ```
 
-API キーには `api.auth.api_key_roles` で明示的な role を割り当てる必要があります。`admin` key は管理 API にアクセスでき、`agent` key は zone summary 一覧と signed artifact 読み取りに制限されます。`api.auth.allow_implicit_admin_roles` は role を省略していた既存 config の移行時だけに使う互換設定です。
+API キーには `api.auth.api_key_roles` で明示的な role を割り当てます。`admin` は管理 API を利用でき、`agent` はゾーン概要と署名済みファイルの取得、設定時は自ノードの状態報告ができます。`api.auth.allow_implicit_admin_roles` は role を省略していた既存設定の移行時にのみ使います。
 
 Health/readiness/status endpoint（`/health`, `/ready`, `/status`）は認証不要です。Health/readiness/status は API listener で提供されます。metrics は observability listener で提供され、`observability.auth_token` を設定している場合は `Authorization: Bearer <observability.auth_token>` が必要です。
+
+## ノード一覧（任意）
+
+認証を有効にし、Controller の設定例に従って `api.nodes` に一意の `id`、拠点 `site`、
+専用の agent ロールのキー名 `principal` を登録します。ID と拠点名は
+`^[a-z0-9][a-z0-9_-]{0,62}$` に従います。`labels` は任意です。Agent に
+`controller.node_id` と対応する `controller.api_key` を設定し、HTTPS または
+信頼できるループバックトンネル経由で接続します。
+
+- `PUT /nodes/:id/status` は割り当てた Agent キーのみ使用できます（成功時 204）。
+  同期と独立して 10 秒ごとに報告し、失敗した報告は再送しません。
+- `GET /nodes` は管理者専用です。`state` は初回受信まで `unknown`、受信から
+  30 秒未満は `recent`、以降は `stale` です。古い報告は最後の観測値として残ります。
+  `report.is_stale` は Agent の同期の鮮度、`last_health_check` はヘルスチェック時刻です。
+- 報告は各 Agent の自己申告で、経路判断には使いません。各 Controller プロセスが
+  メモリ上に保持し、再起動すると設定上の ID を残して報告をリセットします。
+  `data_valid` と `bgp_announced` は取得できない場合に null になります。
+  SOA シリアルとプレフィックスの内訳はそれぞれ 128 件を超えると省略されます。
+  ゾーン数には同期失敗中の管理対象も含みます。
 
 ## データモデル（Zone）
 
