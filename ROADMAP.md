@@ -8,26 +8,31 @@ Each site initiates outbound HTTPS connections for synchronization. Local DNS
 checks and verified data determine whether the site can continue advertising
 routes during a controller outage.
 
-## Shipped in [v0.11.0](https://github.com/akam1o/arca-dns/releases/tag/v0.11.0)
+## Shipped in [v0.12.0](https://github.com/akam1o/arca-dns/releases/tag/v0.12.0)
 
-- **Controller high availability:** multiple controllers share a PostgreSQL,
-  MySQL or etcd backend and shared artifact/key storage. POSIX file locks
-  serialize signing, artifact publication, key generation, assignments, node
-  reports, rollout promotion and maintenance writes. Node reports persist under
-  `api.assignment_dir/.nodes` and `.rollout` state is shared across
-  controllers. See the [upgrade notes](README.md#upgrading-to-0110).
-- **Scheduler leadership:** only the controller holding
-  `.scheduler-leader.lock` in the shared key directory runs scheduled
-  re-signing; a standby takes over after the leader exits or crashes.
-- **Failover validation:** zone updates, signing and canary promotion were
-  failed over between two controllers with one authoritative result per
-  update, non-regressing SOA serials and matching assignment/rollout state on
-  both controllers.
+- **Scheduled DNSSEC key rollover:** zones can roll ZSK and KSK on a schedule
+  with a durable `rollover.json` state machine, double signatures from the
+  published key set, a KSK `await_ds` confirmation gate and automatic old-key
+  cleanup. Only the leader-elected scheduler advances rollovers, and a persisted
+  `needs_resign` flag lets a restarted or failed-over controller re-sign and
+  resume an interrupted transition. See the [upgrade notes](README.md#upgrading-to-0120)
+  and the [DNSSEC guide](docs/dnssec.md).
+- **Chain-of-trust verification:** `dnssec verify-zone` validates parent DS
+  records through the DNSKEY RRset and every signed RRset, including zones
+  publishing two KSKs during rollover. The CLI also exposes rollover status,
+  start, DS confirmation and per-key DS export.
+- **Reproducible capacity measurements:** `deployments/loadtest/` provides
+  dependency-free DNS query load and signed-update propagation tools. The lab
+  published zone/record counts, QPS, latency percentiles, resource use and
+  per-agent propagation times in the
+  [v0.12 lab results](deployments/lab/README.md#v0120-dnssec-rollover-chain-verification-and-load-lab).
 
 ### Validation coverage
 
 | Environment | Verified | Still open |
 | --- | --- | --- |
+| Two controllers + PostgreSQL 17 + NFSv4 (DNSSEC rollover) | Scheduled ZSK/KSK rollover, dual-KSK signing, `await_ds` gate, per-key DS export, `verify-zone`, `confirm-ds` completion, `needs_resign` recovery after controller restart and scheduler leadership takeover | |
+| Load/propagation lab (3 zones, 12 records) | UDP 15,091.8 QPS p99 2.579 ms; TCP 8,559.3 QPS p99 4.163 ms; NSD ~101 MB RSS and ~18% of one vCPU; signed-update propagation p50 3.99 s, max 4.04 s to two agents | |
 | Two controllers + PostgreSQL 17 + NFSv4 | Shared assignments, node reports, maintenance, rollout promotion, scheduler failover and SIGKILL during 8002-record zone signing; SOA serials and signed artifacts matched | |
 | Two controllers + etcd v3.6.7 / MariaDB (MySQL) | Shared zone update CAS, assignment CAS, node/maintenance state and split-report canary promotion | |
 | Load-balanced controllers (HAProxy) | Concurrent updates, rollout promotion while one backend stopped, peer convergence after restart | |
@@ -39,13 +44,6 @@ routes during a controller outage.
 ## Proposed milestones
 
 Versions indicate priorities. Dates and scope remain open.
-
-### v0.12.0 — DNSSEC operations and capacity planning
-
-Exercise scheduled key rollover and recovery from an interrupted rollover.
-Validate the chain of trust throughout. Publish reproducible load tests with
-zone counts, query rates, latency percentiles, resource use and propagation
-times for signed updates.
 
 ### v1.0.0 — Production readiness and BIRD retirement
 

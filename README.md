@@ -8,6 +8,34 @@ English | [日本語](README.ja.md)
 
 arca-dns is a high-availability, scalable authoritative DNS system with BGP Anycast + ECMP and a split control/data plane architecture.
 
+## Upgrading to 0.12.0
+
+Existing single-controller and HA configurations need no changes; scheduled
+DNSSEC key rollover is opt-in and disabled by default.
+
+- To enable scheduled rollover, set `dnssec.rollover_enabled: true` with
+  `scheduler_enabled: true` and configure `rollover_publish_wait`,
+  `rollover_retire_wait`, `zsk_rollover_interval` and
+  `ksk_rollover_interval` (see `configs/controller.example.yaml`). The first
+  scheduler run records a baseline completion time for existing zones, so
+  enabling the option does not immediately rotate every zone.
+- Rollover state is stored in `<dnssec.key_directory>/<zone>/rollover.json`
+  next to `active.json` and the key files. Keep that directory shared and
+  writable on every controller; include `rollover.json` in backups. Only the
+  leader-elected scheduler advances rollovers and recovers interrupted ones.
+- KSK rollover pauses in `await_ds`. Export the new KSK DS with
+  `arca-dns-controller dnssec export-ds --zone <zone> --key-tag <tag>`, publish
+  it at the parent while retaining the old DS, then run
+  `arca-dns-controller dnssec rollover confirm-ds --zone <zone>` on any
+  controller sharing the key directory. Use `dnssec rollover status` to inspect
+  the phase and published key tags.
+- The new `arca-dns-controller dnssec verify-zone` command validates the chain
+  from parent DS records through the DNSKEY RRset and every signed RRset. See
+  the [DNSSEC guide](docs/dnssec.md) for the rollover phases and manual
+  recovery procedures.
+- Reproducible DNS query load and signed-update propagation tools are in
+  [`deployments/loadtest`](deployments/loadtest/README.md).
+
 ## Upgrading to 0.11.0
 
 Single-controller configurations need no changes. To run two or more

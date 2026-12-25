@@ -8,6 +8,32 @@
 
 arca-dns は、BGP Anycast + ECMP とコントロール/データプレーン分離アーキテクチャを採用した、高可用・スケーラブルな権威 DNS システムです。
 
+## 0.12.0 への更新時の注意点
+
+既存の単一 controller・HA 構成の変更は不要です。スケジュールされた DNSSEC
+鍵ロールオーバーはオプトインで、デフォルトでは無効です。
+
+- スケジュールロールオーバーを有効にするには、`dnssec.scheduler_enabled: true`
+  と `dnssec.rollover_enabled: true` を設定し、`rollover_publish_wait`、
+  `rollover_retire_wait`、`zsk_rollover_interval`、`ksk_rollover_interval` を
+  指定します（`configs/controller.example.yaml` を参照）。初回の scheduler
+  実行時に既存ゾーンの完了時刻ベースラインを記録するため、有効化しても全ゾーンが
+  即座にローテーションされることはありません。
+- ロールオーバー状態は `<dnssec.key_directory>/<zone>/rollover.json` に
+  `active.json` や鍵ファイルと並んで保存されます。全 controller で鍵ディレクトリを
+  共有・書き込み可能にし、バックアップ対象に `rollover.json` を含めてください。
+  ロールオーバーの進行と中断復旧は leader に選出された scheduler だけが行います。
+- KSK ロールオーバーは `await_ds` で停止します。新しい KSK の DS を
+  `arca-dns-controller dnssec export-ds --zone <zone> --key-tag <tag>` で出力し、
+  旧 DS を残したまま親ゾーンへ公開した後、鍵ディレクトリを共有する任意の controller
+  で `arca-dns-controller dnssec rollover confirm-ds --zone <zone>` を実行します。
+  フェーズと公開中の鍵タグは `dnssec rollover status` で確認できます。
+- 新しい `arca-dns-controller dnssec verify-zone` は、親 DS から DNSKEY RRset、
+  全署名 RRset までの信頼の連鎖を検証します。フェーズや手動復旧手順は
+  [DNSSEC ガイド](docs/dnssec.ja.md)を参照してください。
+- DNS クエリ負荷と署名済み更新反映時間の再現可能な計測ツールを
+  [`deployments/loadtest`](deployments/loadtest/README.ja.md) に追加しました。
+
 ## 0.11.0 への更新時の注意点
 
 単一 controller の構成は変更不要です。2 台以上の controller を共有ストレージで

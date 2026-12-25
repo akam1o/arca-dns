@@ -7,25 +7,31 @@
 コントローラへの HTTPS 接続を使います。通信断の間も、各拠点はローカル DNS の
 応答と検証済みデータの有効性に基づいて経路広告の継続を判断します。
 
-## [v0.11.0](https://github.com/akam1o/arca-dns/releases/tag/v0.11.0) で提供済みの機能
+## [v0.12.0](https://github.com/akam1o/arca-dns/releases/tag/v0.12.0) で提供済みの機能
 
-- **コントローラの高可用化：** 複数の controller が PostgreSQL・MySQL・etcd の
-  共有データベースと共有の成果物・鍵ストレージを利用します。POSIX ファイルロックで
-  署名、成果物公開、鍵生成、割り当て、ノード報告、先行配布の本展開、メンテナンス
-  書き込みを直列化します。ノード報告は `api.assignment_dir/.nodes` に保存され、
-  `.rollout` 状態も controller 間で共有されます。
-  [更新時の注意点](README.ja.md#0110-への更新時の注意点)を参照してください。
-- **スケジューラのリーダー選出：** 共有鍵ディレクトリの
-  `.scheduler-leader.lock` を保持する controller だけが定期再署名を実行し、待機側は
-  リーダーの終了・クラッシュ後に引き継ぎます。
-- **フェイルオーバー検証：** 2 台の controller 間でゾーン更新、署名、先行配布の
-  本展開を切り替え、各更新が一意に確定し、SOA シリアルが逆行せず、両台の割り当て・
-  展開状態が一致することを確認しました。
+- **DNSSEC 鍵の定期ロールオーバー：** ZSK と KSK をスケジュールに従って
+  ロールオーバーできます。`rollover.json` に永続化した状態機械、公開中全鍵による
+  二重署名、KSK の `await_ds` 確認ゲート、完了後の旧鍵削除を備えます。進行と中断
+  復旧は leader に選出された scheduler だけが行い、`needs_resign` を保存して
+  再起動・フェイルオーバー後に再署名して途中から再開します。
+  [更新時の注意点](README.ja.md#0120-への更新時の注意点)と
+  [DNSSEC ガイド](docs/dnssec.ja.md)を参照してください。
+- **信頼の連鎖の検証：** `dnssec verify-zone` は親 DS レコードから DNSKEY RRset、
+  全署名 RRset までを検証し、ロールオーバー中に 2 つの KSK を公開するゾーンにも
+  対応します。CLI ではロールオーバー状態確認、開始、DS 確認、鍵タグ指定の DS 出力も
+  利用できます。
+- **再現可能な性能計測：** `deployments/loadtest/` に依存パッケージ不要の DNS 負荷
+  生成と署名済み更新反映時間の計測ツールを追加しました。ラボのゾーン・レコード数、
+  QPS、レイテンシ、リソース使用量、agent ごとの反映時間は
+  [v0.12 ラボ結果](deployments/lab/README.md#v0120-dnssec-rollover-chain-verification-and-load-lab)
+  に記録しています。
 
 ### 検証範囲
 
 | 環境 | 確認済み | 残る検証 |
 | --- | --- | --- |
+| 2 controller + PostgreSQL 17 + NFSv4（DNSSEC ロールオーバー） | 定期 ZSK/KSK ロールオーバー、二重 KSK 署名、`await_ds` ゲート、鍵タグ指定 DS 出力、`verify-zone`、`confirm-ds` 完了、controller 再起動・scheduler リーダー引き継ぎ後の `needs_resign` 復旧 | |
+| 負荷・反映時間ラボ（3 ゾーン・12 レコード） | UDP 15,091.8 QPS・p99 2.579 ms、TCP 8,559.3 QPS・p99 4.163 ms、NSD 約 101 MB RSS・1 vCPU の約 18%、署名済み更新反映 p50 3.99 秒・最大 4.04 秒（2 agent） | |
 | 2 controller + PostgreSQL 17 + NFSv4 | 割り当て・ノード報告・メンテナンス・先行配布の共有、スケジューラ引き継ぎ、8002 レコードの署名中 SIGKILL、SOA シリアルと署名成果物の一致 | |
 | 2 controller + etcd v3.6.7 / MariaDB（MySQL） | 共有ゾーン更新 CAS、割り当て CAS、ノード・メンテナンス状態、分割報告からの canary promote | |
 | HAProxy 経由の controller | 並行更新、片系停止中の先行配布本展開、復帰後の収束 | |
@@ -37,12 +43,6 @@
 ## 今後の計画案
 
 バージョンは優先順位の目安です。リリース時期と対象範囲は未確定です。
-
-### v0.12.0 — DNSSEC 運用と性能検証
-
-鍵の定期ロールオーバーと途中で中断した場合の復旧を試験し、全過程で信頼の連鎖を
-検証します。再現可能な負荷試験手順とともに、ゾーン数、毎秒の問い合わせ数、
-応答時間のパーセンタイル、リソース使用量、署名済み更新の反映時間を公開します。
 
 ### v1.0.0 — 本番運用に向けた整備と BIRD の廃止
 
