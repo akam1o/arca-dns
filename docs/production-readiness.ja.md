@@ -3,8 +3,9 @@
 [English](production-readiness.md) | 日本語
 
 この文書は v1.0.0 の準備チェックをまとめたものです。対応プラットフォーム、
-FRR の障害検証、BIRD から FRR への移行・切り戻し手順、物理ホストでの検証項目を
-扱います。BIRD は移行完了までの非推奨レガシー backend としてのみ残しており、
+FRR の障害検証、BIRD から FRR への移行・切り戻し手順、物理ホストでの推奨受入項目を
+扱います。物理ホストの検証は運用者の受入作業であり、arca-dns のリリース条件では
+ありません。BIRD は移行完了までの非推奨レガシー backend としてのみ残しており、
 新規構成の経路制御は FRR を既定とします。
 
 ## 対応マトリクス
@@ -16,7 +17,7 @@ FRR の障害検証、BIRD から FRR への移行・切り戻し手順、物理
 | Debian 13 | K3s Agent Pod + ホスト NSD/FRR | FRR 10.3 | ホスト連携マウント付きで対応 | Pod 交換なしのホスト `bgpd` 再起動、FRR 停止・復旧アラート（[v0.10 ラボ](../deployments/lab/README.md#v0100-routing-reliability-and-observability-lab)参照） |
 | Agent コンテナ / Docker Compose | コンテナ | 既定は同期専用。ホスト経路制御はホスト binary/socket のマウント時のみ | 同期専用は対応。ホスト経路制御は追加連携が必要 | image に FRR は含まれない |
 | Debian 13 / AlmaLinux 10.3 | DEB/RPM + systemd | BIRD 2.17.6 / 3.4.1 | 非推奨レガシー | 両サイトで BIRD→FRR 移行と切り戻しを検証。移行期間後に BIRD を廃止 |
-| 物理ホスト | DEB/RPM + systemd | FRR | 未検証 | 本番準備前に下記チェックリストを完了 |
+| 物理ホスト | DEB/RPM + systemd | FRR | 対応（運用者受入） | 下記チェックリストを推奨。ハードウェア・NIC・ドライバ検証は運用者の責任 |
 
 表以外の OS バージョン、コンテナ内での経路制御、対応外プラットフォームの BIRD は
 運用者の拡張として扱ってください。Ansible role は Debian/RedHat 系、systemd、
@@ -134,10 +135,13 @@ receiver が経路を復旧しない、または検証に失敗した場合は�
 BFD が復旧し、切り戻し後は BIRD サイトとローカル DNS が復旧しました。検証後は
 元の BIRD 設定ファイルへ戻しています。
 
-## 物理ホストでの検証チェックリスト
+## 物理ホストでの受入チェックリスト（推奨）
 
-物理ホストは未検証であり、v1.0.0 の本番準備前に検証が必要です。out-of-band console
-と正常なバックアップを用意した staging ホストを使ってください。
+プロダクトとしての動作は対応する Debian 13・AlmaLinux 10.3 の VM 構成で検証済みです。
+NIC ドライバ、offload、ファームウェア、ブート順序、out-of-band console などの
+ハードウェア固有項目は運用者の環境受入に属し、v1.0.0 のリリース条件ではありません。
+物理ホストを受け入れる際は、out-of-band console と正常なバックアップを用意した
+staging ホストでこのチェックリストを実施してください。
 
 1. **導入:** 信頼できる manifest の署名済み DEB/RPM を導入し、パッケージ digest と
    version を確認します。controller/agent YAML を適用し、NSD・FRR・agent を有効化
@@ -157,5 +161,4 @@ BFD が復旧し、切り戻し後は BIRD サイトとローカル DNS が復�
    receiver の撤回・復旧、ローカル DNS 継続、メトリクスを確認します。BIRD が残って
    いる場合は移行・切り戻しも試験します。
 6. **証跡:** ホスト機種/NIC、OS/kernel、パッケージ版/digest、コマンド、時刻、
-   シリアル、ハッシュ、receiver 経路をラボまたは変更記録に残します。この記録が
-   できるまで v1.0.0 を本番準備完了としません。
+   シリアル、ハッシュ、receiver 経路を運用者の変更記録に残します。

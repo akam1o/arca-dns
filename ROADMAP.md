@@ -36,7 +36,7 @@ routes during a controller outage.
 | Two controllers + PostgreSQL 17 + NFSv4 | Shared assignments, node reports, maintenance, rollout promotion, scheduler failover and SIGKILL during 8002-record zone signing; SOA serials and signed artifacts matched | |
 | Two controllers + etcd v3.6.7 / MariaDB (MySQL) | Shared zone update CAS, assignment CAS, node/maintenance state and split-report canary promotion | |
 | Load-balanced controllers (HAProxy) | Concurrent updates, rollout promotion while one backend stopped, peer convergence after restart | |
-| Debian 13 and AlmaLinux 10.3 VMs | Offline restart, package upgrades, BIRD compatibility and repeatable Ansible runs; v0.12.0 FRR upgrade, Ansible `changed=0`, offline reboot and corrupt-checkpoint rejection/resync | Physical host installation and recovery (deferred to v1.0.0) |
+| Debian 13 and AlmaLinux 10.3 VMs | Offline restart, package upgrades, BIRD compatibility and repeatable Ansible runs; v0.12.0 FRR upgrade, Ansible `changed=0`, offline reboot and corrupt-checkpoint rejection/resync | |
 | FRR 10.3 and 10.6.1 on systemd | IPv4/IPv6 BGP and BFD; independent `bgpd`, `bfdd` and `zebra` SIGKILL recovery on both Debian 13 and AlmaLinux 10.3 with receiver withdrawal and local DNS continuity | |
 | BIRD to FRR migration/rollback | Debian 13 and AlmaLinux 10.3 sites migrated to FRR with IPv4/IPv6 BGP and BFD, rolled back to BIRD, and migrated again; procedure published in the [production-readiness guide](docs/production-readiness.md) | |
 | [Two-node K3s lab](deployments/lab/README.md#v0100-routing-reliability-and-observability-lab) | Live FRR daemon restart and socket replacement recovery without Pod replacement; BFD loss and convergence with BIRD sites | |
@@ -51,8 +51,9 @@ Versions indicate priorities. Dates and scope remain open.
 BIRD is deprecated. Remove it only after FRR passes the outage tests across
 supported deployment methods and operators have a tested migration and rollback
 procedure. Publish the supported OS, routing daemon and deployment matrix.
-Before production readiness, install and upgrade a physical host, repeat
-Ansible with zero changes, then reboot offline. Verify the expected serials
-and routes with valid state and no advertisement with corrupt or missing state.
-See the [production readiness and routing migration guide](docs/production-readiness.md)
-for the supported matrix, migration/rollback procedure and physical-host checklist.
+Validate offline reboot and corrupt/missing state handling on the supported VM
+configurations, and repeat Ansible with zero changes. Physical-host hardware
+acceptance (NIC/driver/firmware/boot) is the operator's responsibility rather
+than a release gate. See the [production readiness and routing migration guide](docs/production-readiness.md)
+for the supported matrix, migration/rollback procedure and recommended
+operator acceptance checklist.

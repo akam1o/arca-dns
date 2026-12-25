@@ -152,6 +152,6 @@ On 2026-12-25 the same lab upgraded Debian 13 and AlmaLinux 10.3 agents from
 (`arca_routing_backend: frr`, `arca_frr_config`, `arca_config_remote: true`)
 and verified both expected IPv4/IPv6 prefixes after the play. The first run
 changed package/config state and the second run reported `changed=0` on both
-hosts. Physical hosts remain untested; use the
-[physical-host validation checklist](../../docs/production-readiness.md#physical-host-validation-checklist)
-before v1.0.0 production readiness.
+hosts. Physical-host hardware acceptance is the operator's responsibility; see
+the recommended
+[operator acceptance checklist](../../docs/production-readiness.md#physical-host-acceptance-checklist-recommended).

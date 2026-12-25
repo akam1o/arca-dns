@@ -123,8 +123,8 @@ require an online restart. Never restore an older directory snapshot to bypass
 these checks. Keep BIRD route sources disabled by default to avoid advertising
 before the agent takes control. New deployments should use FRR; see the
 [production readiness and routing migration guide](production-readiness.md)
-for the supported matrix, BIRD-to-FRR migration/rollback and physical-host
-validation checklist.
+for the supported matrix, BIRD-to-FRR migration/rollback and recommended
+physical-host acceptance checklist.
 
 ### Per-prefix routing
 

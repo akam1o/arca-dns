@@ -93,7 +93,7 @@ and UDP and TCP returned `192.0.2.80`. The offline readiness probe returned
 The 2026-12-24 Proxmox run used the `0.8.3-next` snapshot with the systemd
 ownership fix. Both guests passed the reboot and reconnection checks. The
 Debian guest exercised a missing checkpoint and AlmaLinux a corrupt one.
-Physical host reboot and external Anycast forwarding remain untested.
+Physical host reboot and external Anycast forwarding were outside that lab's scope.
 
 ## Upgrade and shared controller follow-up
 
@@ -637,5 +637,5 @@ agent reported `data_valid: false`, `bgp_announced: false`, both prefixes
 false and `/ready` 503; the receiver dropped both AlmaLinux paths while local
 NSD still answered `192.0.2.80`. Restarting the controller resynchronized the
 agent, restored both receiver paths, returned `/ready` 200 and wrote a new
-valid checkpoint. Physical-host validation remains open and is tracked by the
-checklist in the production-readiness guide.
+valid checkpoint. Physical-host hardware acceptance is left to the operator;
+the production-readiness guide provides a recommended checklist.

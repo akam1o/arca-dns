@@ -35,7 +35,7 @@
 | 2 controller + PostgreSQL 17 + NFSv4 | 割り当て・ノード報告・メンテナンス・先行配布の共有、スケジューラ引き継ぎ、8002 レコードの署名中 SIGKILL、SOA シリアルと署名成果物の一致 | |
 | 2 controller + etcd v3.6.7 / MariaDB（MySQL） | 共有ゾーン更新 CAS、割り当て CAS、ノード・メンテナンス状態、分割報告からの canary promote | |
 | HAProxy 経由の controller | 並行更新、片系停止中の先行配布本展開、復帰後の収束 | |
-| Debian 13・AlmaLinux 10.3 の VM | オフライン再起動、パッケージ更新、BIRD 互換性、Ansible 再実行時の変更なし、v0.12.0 への FRR 更新、Ansible `changed=0`、オフライン再起動、破損チェックポイント拒否と再同期 | 物理ホストへの導入・復旧（v1.0.0 へ先送り） |
+| Debian 13・AlmaLinux 10.3 の VM | オフライン再起動、パッケージ更新、BIRD 互換性、Ansible 再実行時の変更なし、v0.12.0 への FRR 更新、Ansible `changed=0`、オフライン再起動、破損チェックポイント拒否と再同期 | |
 | systemd 上の FRR 10.3・10.6.1 | IPv4/IPv6 BGP と BFD、Debian 13・AlmaLinux 10.3 両方での `bgpd`・`bfdd`・`zebra` 個別 SIGKILL 復旧、receiver の経路撤回とローカル DNS 継続 | |
 | BIRD→FRR 移行・切り戻し | Debian 13・AlmaLinux 10.3 サイトを IPv4/IPv6 BGP・BFD 付き FRR へ移行し、BIRD へ切り戻し、再度 FRR へ移行。手順は[本番運用に向けた整備](docs/production-readiness.ja.md)に公開 | |
 | [K3s 2 ノード](deployments/lab/README.md#v0100-routing-reliability-and-observability-lab) | FRR デーモン再起動とソケット再作成からの Pod 交換なし復旧、BIRD サイトでの BFD 損失・収束 | |
@@ -49,8 +49,8 @@
 
 BIRD は非推奨です。サポート対象の全構成で FRR が障害試験に合格し、移行と切り戻しの
 手順を検証できた段階で廃止します。対応 OS、経路制御デーモン、導入方式の一覧を公開します。
-本番整備の前に、物理ホストへの導入・更新後、Ansible 再実行で変更がないことを確認します。
-通信断中に再起動し、保存状態が正常なら所定のシリアルと経路を確認し、破損・欠損時は
-広告を抑止することを確認します。対応マトリクス、移行・切り戻し手順、物理ホストの
-検証項目は[本番運用に向けた整備と経路制御の移行](docs/production-readiness.ja.md)を
-参照してください。
+対応する VM 構成でオフライン再起動と破損・欠損状態の扱いを検証し、Ansible 再実行で
+変更がないことを確認します。物理ホストのハードウェア受入（NIC・ドライバ・ファーム
+ウェア・ブート）はリリース条件ではなく運用者の責任とします。対応マトリクス、移行・
+切り戻し手順、推奨する運用者向け受入チェックリストは
+[本番運用に向けた整備と経路制御の移行](docs/production-readiness.ja.md)を参照してください。

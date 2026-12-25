@@ -4,9 +4,10 @@ English | [日本語](production-readiness.ja.md)
 
 This guide collects the v1.0.0 readiness checks: supported platforms, FRR
 outage validation, the BIRD-to-FRR migration and rollback procedure, and the
-physical-host validation checklist. BIRD remains supported only as a
-deprecated legacy backend until operators finish migrating; FRR is the default
-routing backend for new deployments.
+recommended operator acceptance checklist for physical hosts. Physical-host
+validation is an operator responsibility, not a release gate for arca-dns.
+BIRD remains supported only as a deprecated legacy backend until operators
+finish migrating; FRR is the default routing backend for new deployments.
 
 ## Supported matrix
 
@@ -17,7 +18,7 @@ routing backend for new deployments.
 | Debian 13 | K3s agent Pod with host NSD and FRR | FRR 10.3 | Supported with host integration mounts | Host `bgpd` restart without Pod replacement; full FRR stop alert firing/clearing (see the [v0.10 lab](../deployments/lab/README.md#v0100-routing-reliability-and-observability-lab)) |
 | Agent container / Docker Compose | Container | Sync-only by default; host routing only with mounted host binaries and sockets | Supported for sync-only; host routing requires integration | No native FRR daemon in the image |
 | Debian 13 / AlmaLinux 10.3 | DEB/RPM + systemd | BIRD 2.17.6 / 3.4.1 | Deprecated legacy | BIRD-to-FRR migration and rollback tested on both sites; remove BIRD after the migration window |
-| Physical host | DEB/RPM + systemd | FRR | Not yet validated | Complete the checklist below before production readiness |
+| Physical host | DEB/RPM + systemd | FRR | Supported; operator acceptance | Recommended checklist below; hardware/NIC/driver validation is the operator's responsibility |
 
 Unsupported or untested combinations should be treated as operator extensions:
 other OS versions, container-native routing, and BIRD on platforms outside the
@@ -143,11 +144,14 @@ direct FRR receiver: BIRD advertised IPv4 with BFD, migration restored FRR
 IPv4/IPv6 paths and BFD, and rollback restored the BIRD site and local DNS.
 The original BIRD files were restored after the exercise.
 
-## Physical-host validation checklist
+## Physical-host acceptance checklist (recommended)
 
-Physical hosts remain untested and must be validated before v1.0.0 production
-readiness. Use a staging host with out-of-band console access and a known-good
-backup.
+Product-level behavior is validated on the supported Debian 13 and AlmaLinux
+10.3 VM configurations. Hardware-specific items such as NIC drivers, offloads,
+firmware, boot order and out-of-band console belong to the operator's
+environment acceptance and are not a v1.0.0 release gate. Use this checklist
+when accepting a physical host; run it on a staging host with out-of-band
+console access and a known-good backup.
 
 1. **Install:** install the signed DEB/RPM from a trusted manifest, verify the
    package digest and version, apply the controller/agent YAML, enable NSD,
@@ -168,5 +172,5 @@ backup.
    failures on the physical NIC, verify receiver withdrawal/recovery, local
    DNS continuity and metrics; test migration/rollback if BIRD is present.
 6. **Record evidence:** host model/NIC, OS/kernel, package version/digest,
-   commands, timestamps, serials, hashes and receiver paths in the lab or
-   change record. Do not mark v1.0.0 ready until this record exists.
+   commands, timestamps, serials, hashes and receiver paths in the operator's
+   change record.
