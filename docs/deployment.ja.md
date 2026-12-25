@@ -42,13 +42,14 @@ agent container image には `arca-dns-agent` のみが含まれ、既定では�
 
 ### Agent
 
-- NSD、Unbound、BIRD 2.x がエッジノードにインストール済みであること
-  - Debian/Ubuntu: BIRD パッケージ名は通常 `bird2`
-  - EL/RHEL: BIRD パッケージ名は通常 `bird`
+- NSD、Unbound、FRR がエッジノードにインストール済みであること（FRR が既定の経路制御 backend。BIRD 2.x/3.x は移行期間中の非推奨レガシー）
+  - Debian/Ubuntu: FRR パッケージは `frr`、レガシー BIRD は `bird2`
+  - EL/RHEL: FRR パッケージは `frr`（必要に応じて EPEL）、レガシー BIRD は `bird`
 - `nsd.zone_directory` が agent から書き込み可能であること
 - `nsd.conf` から agent 管理の NSD zone file を include すること:
   `include: "/etc/nsd/arca-dns-zones.conf"`
-- NSD/Unbound/BIRD の reload/control コマンドを agent 実行ユーザーが実行できること
+- NSD/Unbound/FRR（またはレガシー BIRD）の reload/control コマンドを agent 実行ユーザーが実行できること
+- 対応プラットフォーム一覧と BIRD→FRR の移行・切り戻し手順は[本番運用に向けた整備と経路制御の移行](production-readiness.ja.md)を参照すること
 - DNS 53/TCP+UDP をエッジノードから公開できること
 - BGP セッション用の到達性、local ASN、neighbor ASN、source IP が決まっていること
 
@@ -264,10 +265,13 @@ Controller だけで動作します。整合性の保証は
 
 ```bash
 # Debian/Ubuntu
-sudo apt-get install bird2 nsd unbound arca-dns
+sudo apt-get install frr nsd unbound arca-dns
 
 # EL/RHEL 系
-sudo dnf install bird nsd unbound arca-dns
+sudo dnf install frr nsd unbound arca-dns
+
+# レガシー BIRD 構成のみ（非推奨・FRR へ移行）:
+# Debian/Ubuntu: bird2、EL/RHEL: bird
 ```
 
 パッケージは次のファイルを配置します。
@@ -312,7 +316,7 @@ sudo dnf install bird nsd unbound arca-dns
 - `controller.allow_plaintext_api_key`: 信頼済みの loopback 以外の HTTP transport で API キーを使う場合だけ `true`
 - `nsd.enabled`, `nsd.zone_directory`, `nsd.control_path`
 - `unbound.enabled`, `unbound.control_path`
-- `bird.enabled`, `bird.protocols`, `bird.socket_path`
+- `routing.backend`（既定 `frr`、レガシー `bird`）、`routing.enabled`、`routing.local_as`、`routing.socket_path`、`routing.prefix_policies`（レガシーは `bird.enabled`、`bird.protocols`、`bird.socket_path`）
 - `health.nsd_server`, `health.unbound_server`, `health.test_zone`, `health.test_record`
 
 `health.test_record` が相対名の場合は、提供する zone を `health.test_zone`
@@ -327,7 +331,25 @@ primary group を使ってください。パッケージ版 agent は primary gr
 `arca-dns` で起動するため、DNS daemon user を `arca-dns` group に追加する
 構成を標準とします。
 
-BIRD config を agent から生成する場合は、メインの `bird.conf` に生成ファイルを include してください。
+FRR が既定の経路制御 backend です。peer、export filter、BFD profile は `/etc/frr/frr.conf` に置き、起動時設定には agent 管理の `network` statement を入れません。設定例は [agent 設定例](../configs/agent.example.yaml)と[移行ガイド](production-readiness.ja.md#bird-から-frr-への移行)を参照してください。
+
+```yaml
+routing:
+  backend: frr
+  enabled: true
+  local_as: 65001
+  socket_path: /run/frr/bgpd.vty
+  command_timeout: 5s
+  prefix_policies:
+    - prefix: "192.0.2.53/32"
+      required_zones: ["example.com."]
+  state_machine:
+    failure_threshold: 3
+    recovery_threshold: 3
+    min_state_duration: 30s
+```
+
+レガシー BIRD: BIRD config を agent から生成する場合は、メインの `bird.conf` に生成ファイルを include してください。
 
 ```bird
 include "/etc/bird/arca-dns-anycast.conf";
@@ -549,7 +571,15 @@ dig @<agent-ip> example.com SOA +dnssec
 dig @<agent-ip> example.com DNSKEY +dnssec
 ```
 
-BIRD:
+FRR（既定）:
+
+```bash
+vtysh -c "show bgp summary"
+vtysh -c "show bgp ipv4 unicast"
+vtysh -c "show bfd peers"
+```
+
+レガシー BIRD:
 
 ```bash
 birdc show protocols
@@ -574,7 +604,7 @@ birdc show route
 | container が `/var/lib/arca-dns` に書けない | distroless nonroot image の UID と volume 権限が合っていない | volume を UID/GID `65532` で書けるようにする。Kubernetes base は `fsGroup: 65532` を設定済み |
 | agent container が NSD/Unbound/BIRD を reload できない | image にホスト DNS/BGP 制御ツールが含まれない | 必要なホスト binary/socket/config を mount するか、それらの連携を無効化する |
 | agent `/ready` が 503 | 初回同期未完了、または sync stale | controller URL/API key、zone 一覧、agent ログを確認する |
-| BGP が announce されない | health check 失敗、BIRD socket 権限、protocol 名不一致 | `curl :9090/status`, `birdc show protocols`, agent ログを確認する |
+| BGP が announce されない | health check 失敗、FRR VTY socket 権限、peer/export policy 不足、またはレガシー BIRD socket/protocol 名不一致 | `curl :9090/status`, `vtysh -c "show bgp summary"` / `birdc show protocols`, agent ログを確認する |
 
 ## 次のステップ
 

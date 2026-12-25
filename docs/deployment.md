@@ -42,13 +42,16 @@ The agent container image contains only `arca-dns-agent` and defaults to sync-on
 
 ### Agent
 
-- Install NSD, Unbound, and BIRD 2.x on each edge node
-  - Debian/Ubuntu: the BIRD package is typically `bird2`
-  - EL/RHEL: the BIRD package is typically `bird`
+- Install NSD, Unbound, and FRR on each edge node (FRR is the default routing
+  backend; BIRD 2.x/3.x is a deprecated legacy option during migration)
+  - Debian/Ubuntu: FRR package `frr`; legacy BIRD package `bird2`
+  - EL/RHEL: FRR package `frr` (EPEL where needed); legacy BIRD package `bird`
 - Ensure `nsd.zone_directory` is writable by the agent
 - Include the agent-managed NSD zone file from `nsd.conf`:
   `include: "/etc/nsd/arca-dns-zones.conf"`
-- Ensure the agent can run NSD/Unbound/BIRD control and reload commands
+- Ensure the agent can run NSD/Unbound/FRR (or legacy BIRD) control and reload commands
+- See [production readiness and routing migration](production-readiness.md) for
+  the supported platform matrix and BIRD-to-FRR migration/rollback steps
 - Expose DNS 53/TCP+UDP from the edge node
 - Prepare BGP neighbor reachability, local ASN, neighbor ASN, and source IP
 
@@ -268,10 +271,13 @@ for consistency guarantees.
 
 ```bash
 # Debian/Ubuntu
-sudo apt-get install bird2 nsd unbound arca-dns
+sudo apt-get install frr nsd unbound arca-dns
 
 # EL/RHEL family
-sudo dnf install bird nsd unbound arca-dns
+sudo dnf install frr nsd unbound arca-dns
+
+# Legacy BIRD deployments only (deprecated; migrate to FRR):
+# Debian/Ubuntu: bird2; EL/RHEL: bird
 ```
 
 The package installs:
@@ -316,7 +322,9 @@ Set at least:
 - `controller.allow_plaintext_api_key`: set `true` only when intentionally using a trusted non-loopback HTTP transport with an API key
 - `nsd.enabled`, `nsd.zone_directory`, `nsd.control_path`
 - `unbound.enabled`, `unbound.control_path`
-- `bird.enabled`, `bird.protocols`, `bird.socket_path`
+- `routing.backend` (`frr` default; legacy `bird`), `routing.enabled`,
+  `routing.local_as`, `routing.socket_path`, `routing.prefix_policies`
+  (legacy `bird.enabled`, `bird.protocols`, `bird.socket_path`)
 - `health.nsd_server`, `health.unbound_server`, `health.test_zone`, `health.test_record`
 
 When `health.test_record` is relative, set `health.test_zone` to the served
@@ -330,7 +338,28 @@ If DNSTap is enabled, keep `dnstap.socket_mode` at `0660` and either set
 primary group. The packaged agent runs with primary group `arca-dns`, so adding
 the DNS daemon user to `arca-dns` is the default packaged layout.
 
-If the agent generates BIRD config, include the generated file from the main `bird.conf`:
+FRR is the default routing backend. Keep the peer, export filters and BFD
+profile in `/etc/frr/frr.conf`; leave managed `network` statements absent at
+boot. See the [agent example](../configs/agent.example.yaml) and the
+[migration guide](production-readiness.md#bird-to-frr-migration).
+
+```yaml
+routing:
+  backend: frr
+  enabled: true
+  local_as: 65001
+  socket_path: /run/frr/bgpd.vty
+  command_timeout: 5s
+  prefix_policies:
+    - prefix: "192.0.2.53/32"
+      required_zones: ["example.com."]
+  state_machine:
+    failure_threshold: 3
+    recovery_threshold: 3
+    min_state_duration: 30s
+```
+
+Legacy BIRD: if the agent generates BIRD config, include the generated file from the main `bird.conf`:
 
 ```bird
 include "/etc/bird/arca-dns-anycast.conf";
@@ -552,7 +581,15 @@ dig @<agent-ip> example.com SOA +dnssec
 dig @<agent-ip> example.com DNSKEY +dnssec
 ```
 
-BIRD:
+FRR (default):
+
+```bash
+vtysh -c "show bgp summary"
+vtysh -c "show bgp ipv4 unicast"
+vtysh -c "show bfd peers"
+```
+
+Legacy BIRD:
 
 ```bash
 birdc show protocols
@@ -577,7 +614,7 @@ birdc show route
 | container cannot write `/var/lib/arca-dns` | distroless nonroot UID cannot write the volume | make the volume writable by UID/GID `65532`; Kubernetes base already sets `fsGroup: 65532` |
 | agent container cannot reload NSD/Unbound/BIRD | image does not include host DNS/BGP control tools | mount the required host binaries/sockets/configs or disable those integrations |
 | agent `/ready` returns 503 | first sync has not completed or sync is stale | check controller URL/API key, zone list, and agent logs |
-| BGP is not announced | health check failure, BIRD socket permission, or protocol name mismatch | check `curl :9090/status`, `birdc show protocols`, and agent logs |
+| BGP is not announced | health check failure, FRR VTY socket permission, missing peer/export policy, or legacy BIRD socket/protocol mismatch | check `curl :9090/status`, `vtysh -c "show bgp summary"` / `birdc show protocols`, and agent logs |
 
 ## Next Steps
 

@@ -145,5 +145,13 @@ agent play before AlmaLinux.
 
 A [separate clean install](../lab/README.md#clean-ansible-installation)
 verified the same package on three new cloud guests, with Vault-encrypted
-inputs, offline agent reboots and zero changes on replay. Physical hosts
-remain untested.
+inputs, offline agent reboots and zero changes on replay.
+
+On 2026-12-25 the same lab upgraded Debian 13 and AlmaLinux 10.3 agents from
+`0.9.1-next` to the released `0.12.0` packages with FRR management
+(`arca_routing_backend: frr`, `arca_frr_config`, `arca_config_remote: true`)
+and verified both expected IPv4/IPv6 prefixes after the play. The first run
+changed package/config state and the second run reported `changed=0` on both
+hosts. Physical hosts remain untested; use the
+[physical-host validation checklist](../../docs/production-readiness.md#physical-host-validation-checklist)
+before v1.0.0 production readiness.

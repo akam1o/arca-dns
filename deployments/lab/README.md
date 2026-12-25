@@ -566,3 +566,76 @@ min 2,623.111 ms, p50 3,985.868 ms, p95/max 4,036.177 ms. Both agents observed
 every new serial on the same poll within a few hundred microseconds of each
 other. NSD listen addresses used for this test were also restored to their
 original loopback configuration.
+
+## v1.0.0 FRR readiness, migration and offline-state lab
+
+On 2026-12-25 we used the v0.10 lab VMs (`arca-v10-deb` `192.168.1.193`
+Debian 13, `arca-v10-rpm` `192.168.1.74` AlmaLinux 10.3 SELinux enforcing,
+and FRR receiver `arca-v10-ctrl` `192.168.1.217`) to validate FRR readiness
+against the released `0.12.0` packages. Both sites were migrated from legacy
+BIRD to FRR 10.3 / FRR 10.6.1 with IPv4/IPv6 BGP and BFD toward the receiver.
+The final lab state leaves the two agents on `0.12.0` with FRR enabled; the
+original BIRD configuration files are preserved in `/root/arca-lab/` and the
+BIRD agent YAML backups remain there for rollback.
+
+### FRR daemon outages on Debian and AlmaLinux
+
+With both sites advertising `192.0.2.53/32` and `2001:db8::53/128` over
+FRR/BFD, we SIGKILLed `bgpd`, `bfdd` and `zebra` independently on each host
+and polled the receiver BGP table, BFD, agent `/status`, FRR metrics and local
+NSD:
+
+| Site | Daemon | Receiver IPv4+IPv6 withdrawn | `frr_daemon_up` zero | Local DNS throughout | Recovery |
+| --- | --- | --- | --- | --- | ---: |
+| Debian 13 | `bgpd` | Yes | Yes | Yes | 10.81 s |
+| Debian 13 | `bfdd` | Yes | Yes | Yes | 8.31 s |
+| Debian 13 | `zebra` | Yes | Yes | Yes | 12.58 s |
+| AlmaLinux 10.3 | `bgpd` | Yes | Yes | Yes | 12.56 s |
+| AlmaLinux 10.3 | `bfdd` | Yes | Yes | Yes | 8.32 s |
+| AlmaLinux 10.3 | `zebra` | Yes | Yes | Yes | 16.86 s |
+
+Every case restored both IPv4 and IPv6 paths and BFD after recovery while
+local NSD kept answering `www.lab.test. A 192.0.2.80`. This closes the
+AlmaLinux independent-daemon restart gap from the v0.10 lab; the K3s host-FRR
+checks remain recorded in the v0.10 section above.
+
+### Ansible upgrade with FRR management
+
+Using ansible-core 2.21.7 and the released `0.12.0` DEB/RPM assets, we ran
+`deployments/ansible/site.yml` against the two agents with
+`arca_config_remote: true`, `arca_routing_backend: frr`, `arca_frr_config`,
+both expected prefixes and bearer-token status checks. The first run upgraded
+from `0.9.1-next` and converged package/config state (`ok=21 changed=5` on
+both hosts, no failures). Replaying the same playbook reported
+`ok=21 changed=0` on both hosts, with `/ready` 200 and both prefixes true.
+
+### BIRD to FRR migration and rollback
+
+On both Debian and AlmaLinux we first switched the agent from legacy BIRD to
+FRR, confirmed IPv4/IPv6 receiver paths and BFD, then rolled back to a BIRD
+configuration with direct BGP/BFD (IPv4 path restored, agent
+`routing_backend: bird`, `/ready` 200 and local DNS healthy), and migrated
+again to FRR with both IPv4/IPv6 paths and BFD restored. The original BIRD
+files were restored afterward. The tested procedure, preconditions and
+rollback steps are published in
+[docs/production-readiness.md](../../docs/production-readiness.md) and
+[docs/production-readiness.ja.md](../../docs/production-readiness.ja.md).
+
+### Offline reboot and corrupt checkpoint on 0.12.0
+
+With the controller stopped, we rebooted the Debian agent. After the boot ID
+changed, the agent restored the verified checkpoint, reported
+`data_valid: true`, `is_stale: true`, `bgp_announced: true`, kept answering
+local DNS and advertising both prefixes to the receiver, and returned `/ready`
+503 as expected. Restarting the controller returned `/ready` 200 and
+`is_stale: false`.
+
+On the AlmaLinux agent, with the controller stopped, we stopped the agent,
+moved the valid checkpoint out of `/var/lib/nsd/zones/`, replaced
+`.arca-dns-checkpoint.json` with malformed JSON and started the agent. The
+agent reported `data_valid: false`, `bgp_announced: false`, both prefixes
+false and `/ready` 503; the receiver dropped both AlmaLinux paths while local
+NSD still answered `192.0.2.80`. Restarting the controller resynchronized the
+agent, restored both receiver paths, returned `/ready` 200 and wrote a new
+valid checkpoint. Physical-host validation remains open and is tracked by the
+checklist in the production-readiness guide.

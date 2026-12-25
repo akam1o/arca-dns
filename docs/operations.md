@@ -121,7 +121,10 @@ checkpoint requires online reconciliation. Updates invalidate the checkpoint
 before file replacement or deletion. A crash during an update can therefore
 require an online restart. Never restore an older directory snapshot to bypass
 these checks. Keep BIRD route sources disabled by default to avoid advertising
-before the agent takes control.
+before the agent takes control. New deployments should use FRR; see the
+[production readiness and routing migration guide](production-readiness.md)
+for the supported matrix, BIRD-to-FRR migration/rollback and physical-host
+validation checklist.
 
 ### Per-prefix routing
 

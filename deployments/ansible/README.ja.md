@@ -130,4 +130,13 @@ Controller から先に進まず、不正設定では Debian Agent の設定と 
 
 別途、[新規 VM 3 台への導入](../lab/README.md#clean-ansible-installation)で
 Vault 暗号化済み設定の配布、通信断中の Agent の OS 再起動、再実行時の変更 0 件を
-確認しました。物理機は未検証です。
+確認しました。
+
+2026-12-25 に同じラボで Debian 13・AlmaLinux 10.3 Agent を `0.9.1-next` から
+リリース済み `0.12.0` パッケージへ更新し、FRR 管理
+（`arca_routing_backend: frr`、`arca_frr_config`、`arca_config_remote: true`）で
+プレイ後に期待する IPv4/IPv6 プレフィックスを確認しました。初回はパッケージ・設定が
+変更され、2 回目は両ホストで `changed=0` でした。物理機は未検証なので、v1.0.0 の
+本番準備前に
+[物理ホスト検証チェックリスト](../../docs/production-readiness.ja.md#物理ホストでの検証チェックリスト)
+を実施してください。
