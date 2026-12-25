@@ -1,4 +1,4 @@
-package bird
+package routing
 
 import (
 	"errors"
@@ -13,14 +13,16 @@ import (
 func TestMaintenanceGatesEveryPrefix(t *testing.T) {
 	ctx := t.Context()
 	dir := t.TempDir()
-	client := &recordingClient{errs: map[string]error{}}
+	routes := []*fakeRouteControl{{changed: true}, {changed: true}}
 	p := &PrefixLoop{eligible: func(time.Time) map[string]bool { return nil }}
-	for _, name := range []string{"a", "b"} {
+	for _, route := range routes {
 		sm := NewStateMachine(StateMachineConfig{FailureThreshold: 3, RecoveryThreshold: 2}, zap.NewNop())
-		p.routes = append(p.routes, prefixRoute{loop: NewControlLoop(sm, mustNewRouteManager(t, client, []string{name}), zap.NewNop())})
+		p.routes = append(p.routes, prefixRoute{loop: NewControlLoop(sm, route, zap.NewNop())})
 	}
 	m, err := AttachMaintenance(ctx, p, dir, "n")
 	require.NoError(t, err)
+	require.Equal(t, 1, routes[0].forceWithdraws)
+	require.Equal(t, 1, routes[1].forceWithdraws)
 	healthy := func() { p.processSignal(ctx, HealthSignal{ObservedAt: time.Now().Add(time.Second)}) }
 	require.True(t, p.LastCycle().IsZero())
 	healthy()
@@ -31,12 +33,12 @@ func TestMaintenanceGatesEveryPrefix(t *testing.T) {
 	healthy()
 	healthy()
 	require.True(t, p.IsAnnounced())
-	client.errs["disable a"] = errors.New("socket")
+	routes[0].forceErr = errors.New("socket")
 	hold := maintenance.New("n", true)
 	require.Error(t, m.Apply(ctx, hold))
 	require.Empty(t, m.Applied())
-	require.Equal(t, "disable b", client.commands[len(client.commands)-1])
-	delete(client.errs, "disable a")
+	require.Equal(t, 2, routes[1].forceWithdraws)
+	routes[0].forceErr = nil
 	require.NoError(t, m.Apply(ctx, hold))
 	require.Equal(t, hold, m.Applied())
 	m, err = AttachMaintenance(ctx, p, dir, "n")

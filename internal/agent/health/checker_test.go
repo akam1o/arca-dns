@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/akam1o/arca-dns/internal/agent/bird"
+	"github.com/akam1o/arca-dns/internal/agent/routing"
 	"github.com/akam1o/arca-dns/pkg/config"
 	"github.com/miekg/dns"
 	"github.com/stretchr/testify/assert"
@@ -343,7 +343,7 @@ func TestTwoSitesDuringSyncOutage(t *testing.T) {
 			return CheckResult{Type: CheckTypeData, Success: dataValid}
 		})
 		engine := NewEngine(checker, EngineConfig{FailureThreshold: 1, RecoveryThreshold: 1}, logger)
-		sm := bird.NewStateMachine(bird.StateMachineConfig{FailureThreshold: 2, RecoveryThreshold: 2}, logger)
+		sm := routing.NewStateMachine(routing.StateMachineConfig{FailureThreshold: 2, RecoveryThreshold: 2}, logger)
 		return server, func(valid, dnsUp, wantWithdraw bool) {
 			t.Helper()
 			dataValid = valid

@@ -54,12 +54,11 @@ nfpms:
         dependencies:
           - nsd
           - unbound
-          - frr | bird2
+          - frr
       rpm:
         dependencies:
           - nsd
           - unbound
-        recommends:
           - frr
     formats:
       - deb

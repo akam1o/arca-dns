@@ -1,14 +1,13 @@
 // Package plugin defines interfaces for pluggable agent components.
 //
 // This allows swapping implementations of authoritative DNS servers (NSD, Knot DNS),
-// resolvers (Unbound), and route controllers (BIRD, FRRouting) without changing
+// resolvers (Unbound), and route controllers (FRRouting) without changing
 // the agent's core orchestration logic.
 package plugin
 
 import (
 	"context"
 	"fmt"
-	"time"
 )
 
 // AuthoritativeServer is the interface for authoritative DNS server plugins.
@@ -59,31 +58,6 @@ type Resolver interface {
 	Status(ctx context.Context) (ServerStatus, error)
 
 	// Type returns the plugin type name (e.g., "unbound").
-	Type() string
-}
-
-// RouteController is the interface for BGP route control plugins.
-// Implementations: BIRD ("bird"), FRRouting ("frr").
-type RouteController interface {
-	// AnnounceRoutes enables BGP route announcements.
-	AnnounceRoutes(ctx context.Context) error
-
-	// WithdrawRoutes disables BGP route announcements.
-	WithdrawRoutes(ctx context.Context) error
-
-	// IsAnnounced returns whether routes are currently announced.
-	IsAnnounced() bool
-
-	// Reconcile syncs the controller's internal state with the actual BGP daemon state.
-	Reconcile(ctx context.Context) error
-
-	// GetStatus returns the current BGP protocol status.
-	GetStatus(ctx context.Context) (string, error)
-
-	// LastChangeTime returns the time of the last route change.
-	LastChangeTime() time.Time
-
-	// Type returns the plugin type name (e.g., "bird", "frr").
 	Type() string
 }
 

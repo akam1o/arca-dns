@@ -18,10 +18,7 @@ Both control sockets grant administrative access even on read-only mounts.
    Use HTTPS or a secured local tunnel. Enable NSD, DNS health checks,
    signature verification, metrics on `127.0.0.1:9090` and routing prefix policies.
    Disable Unbound and dnstap. Prepare FRR filters and local routes as in the
-   [upgrade notes](../../../README.md#upgrading-to-090). For BIRD use
-   `kubectl kustomize ../agent-bird` and disabled-at-boot Static protocols.
-   For guarded BIRD deployments apply the same socket patch to the guarded
-   or watchdog overlay before deployment.
+   [upgrade notes](../../../README.md#upgrading-to-090).
 2. Stop and disable any systemd agent before transferring ownership. Back up
    state. Place the completed YAML at `/etc/arca-edge/agent.yaml` (root:65532,
    0640, parent root-only). Set `nsd.zone_config_path` to
@@ -31,8 +28,8 @@ Both control sockets grant administrative access even on read-only mounts.
    existing agent files. Preserve the managed include, checkpoint, hidden
    files and policy. Create an empty include only on a fresh install.
    NSD must read the zones at the same path and traverse parent directories.
-3. Start NSD with local control at `/run/nsd/nsd.ctl`, FRR at
-   `/run/frr/bgpd.vty` (BIRD: `/run/bird/bird.ctl`). The FRR volume mounts
+3. Start NSD with local control at `/run/nsd/nsd.ctl` and FRR at
+   `/run/frr/bgpd.vty`. The FRR volume mounts
    `/run/frr` as a directory so the agent reconnects when `bgpd` recreates its
    VTY socket; keep other files there inaccessible to the agent account.
    Replace `supplementalGroups` with the socket GIDs

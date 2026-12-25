@@ -45,7 +45,7 @@ func TestMaintenancePrerequisites(t *testing.T) {
 	agent.Controller.MaintenanceDir = t.TempDir()
 	require.ErrorContains(t, ValidateAgentConfig(agent), "node_id")
 	agent.Controller.NodeID = "n"
-	agent.BIRD.Enabled = true
+	enableRoutingForTest(agent)
 	agent.Controller.AllowPlaintextAPIKey = true
 	require.ErrorContains(t, ValidateAgentConfig(agent), "allow_plaintext_api_key")
 }
@@ -98,6 +98,13 @@ func validAgentConfigForTest() *AgentConfig {
 	cfg := DefaultAgentConfig()
 	cfg.Sync.ControllerSignatureKey = validTestArtifactSignatureKey
 	return cfg
+}
+
+func enableRoutingForTest(cfg *AgentConfig) {
+	cfg.Sync.MaxOfflineDuration = time.Hour
+	cfg.Routing.Enabled = true
+	cfg.Routing.LocalAS = 64511
+	cfg.Routing.PrefixPolicies = []PrefixPolicy{{Prefix: "192.0.2.53/32", RequiredZones: []string{"example.com."}}}
 }
 
 func TestLoadControllerConfig_DefaultsRequireAPIKeys(t *testing.T) {
@@ -1638,10 +1645,8 @@ func TestRoutingBackendSelection(t *testing.T) {
 	require.Equal(t, "frr", cfg.Routing.Backend)
 	require.False(t, cfg.RoutingEnabled())
 	for _, body := range []string{"bird: {enabled: true}", "routing: {backend: bird, enabled: true}"} {
-		cfg, err = load(body)
-		require.NoError(t, err)
-		require.True(t, cfg.BIRD.Enabled)
-		require.Equal(t, "bird", cfg.Routing.Backend)
+		_, err = load(body)
+		require.ErrorContains(t, err, "BIRD support was removed")
 	}
 	const frrConfig = `routing:
   enabled: true
@@ -1840,30 +1845,28 @@ func TestValidateAgentControllerConfigSectionNormalizesURL(t *testing.T) {
 	assert.Equal(t, "https://controller.example.com/base", cfg.Controller.URL)
 }
 
-func TestBIRDPrefixPolicies(t *testing.T) {
+func TestRoutingPrefixPolicies(t *testing.T) {
 	cfg := validAgentConfigForTest()
-	cfg.BIRD.Enabled = true
-	cfg.BIRD.PrefixPolicies = []BIRDPrefixPolicy{
-		{Prefix: "192.0.2.53/32", Protocol: "site_a", RequiredZones: []string{"Example.COM"}},
-		{Prefix: "2001:db8::/64", Protocol: "site_b", RequiredZones: []string{"example.net."}},
+	cfg.Health.TestRecord = "www.example.com."
+	enableRoutingForTest(cfg)
+	cfg.Routing.PrefixPolicies = []PrefixPolicy{
+		{Prefix: "192.0.2.53/32", RequiredZones: []string{"Example.COM"}},
+		{Prefix: "2001:db8::/64", RequiredZones: []string{"example.net."}},
 	}
-	require.NoError(t, validateAgentBIRDConfig(&cfg.BIRD))
-	require.Equal(t, "example.com.", cfg.BIRD.PrefixPolicies[0].RequiredZones[0])
-	require.ErrorContains(t, ValidateAgentConfig(cfg), "sync.max_offline_duration")
-	for _, bad := range []BIRDPrefixPolicy{
-		{Prefix: "192.0.2.53/32", Protocol: "other", RequiredZones: []string{"a.test"}},
-		{Prefix: "192.0.2.54/32", Protocol: "site_a", RequiredZones: []string{"a.test"}},
-		{Prefix: "192.0.2.54/24", Protocol: "other", RequiredZones: []string{"a.test"}},
-		{Prefix: "192.0.2.54/32", Protocol: "other"},
-		{Prefix: "192.0.2.54/32", Protocol: "other", RequiredZones: []string{"a.test", "A.TEST."}},
-		{Prefix: "192.0.2.54/32", Protocol: "invalid name", RequiredZones: []string{"a.test"}},
+	require.NoError(t, ValidateAgentConfig(cfg))
+	require.Equal(t, "example.com.", cfg.Routing.PrefixPolicies[0].RequiredZones[0])
+	for _, bad := range []PrefixPolicy{
+		{Prefix: "192.0.2.54/24", RequiredZones: []string{"a.test"}},
+		{Prefix: "192.0.2.54/32"},
+		{Prefix: "192.0.2.54/32", RequiredZones: []string{"a.test", "A.TEST."}},
+		{Prefix: "192.0.2.54/32", RequiredZones: []string{"invalid name"}},
 	} {
-		cfg.BIRD.PrefixPolicies[1] = bad
-		require.Error(t, validateAgentBIRDConfig(&cfg.BIRD), "%+v", bad)
+		cfg.Routing.PrefixPolicies[1] = bad
+		require.Error(t, ValidateAgentConfig(cfg), "%+v", bad)
 	}
-	cfg.BIRD.PrefixPolicies = cfg.BIRD.PrefixPolicies[:1]
-	cfg.BIRD.ConfigureOnStart.Enabled = true
-	require.ErrorContains(t, validateAgentBIRDConfig(&cfg.BIRD), "externally configured")
+	cfg.Routing.PrefixPolicies = cfg.Routing.PrefixPolicies[:1]
+	cfg.Sync.MaxOfflineDuration = 0
+	require.ErrorContains(t, ValidateAgentConfig(cfg), "sync.max_offline_duration")
 }
 
 func TestRestoreOnStartPrerequisites(t *testing.T) {
@@ -2528,22 +2531,6 @@ func TestValidateAgentConfig_InvalidRuntimeLimits(t *testing.T) {
 			want: "unbound.reload_timeout",
 		},
 		{
-			name: "zero bird command timeout",
-			mutate: func(cfg *AgentConfig) {
-				cfg.BIRD.Enabled = true
-				cfg.BIRD.CommandTimeout = 0
-			},
-			want: "bird.command_timeout",
-		},
-		{
-			name: "negative bird command timeout",
-			mutate: func(cfg *AgentConfig) {
-				cfg.BIRD.Enabled = true
-				cfg.BIRD.CommandTimeout = -time.Second
-			},
-			want: "bird.command_timeout",
-		},
-		{
 			name: "negative sync jitter",
 			mutate: func(cfg *AgentConfig) {
 				cfg.Sync.Jitter = -time.Second
@@ -2577,287 +2564,6 @@ func TestValidateAgentConfig_InvalidRuntimeLimits(t *testing.T) {
 			assert.Contains(t, err.Error(), tc.want)
 		})
 	}
-}
-
-func TestValidateAgentConfig_InvalidBIRDSocketPath(t *testing.T) {
-	tests := []struct {
-		name       string
-		socketPath string
-	}{
-		{
-			name:       "empty",
-			socketPath: "",
-		},
-		{
-			name:       "relative",
-			socketPath: "bird.ctl",
-		},
-		{
-			name:       "surrounding whitespace",
-			socketPath: " /var/run/bird/bird.ctl ",
-		},
-		{
-			name:       "newline",
-			socketPath: "/var/run/bird/bird.ctl\nextra",
-		},
-	}
-
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			cfg := validAgentConfigForTest()
-			cfg.BIRD.Enabled = true
-			cfg.BIRD.SocketPath = tc.socketPath
-			err := ValidateAgentConfig(cfg)
-			assert.Error(t, err)
-			assert.Contains(t, err.Error(), "bird.socket_path")
-		})
-	}
-}
-
-func TestValidateAgentConfig_InvalidBIRDConfigPath(t *testing.T) {
-	tests := []struct {
-		name string
-		path string
-	}{
-		{
-			name: "empty",
-			path: "",
-		},
-		{
-			name: "relative",
-			path: "etc/bird/arca-dns.conf",
-		},
-		{
-			name: "surrounding whitespace",
-			path: " /etc/bird/arca-dns.conf ",
-		},
-		{
-			name: "newline",
-			path: "/etc/bird/arca-dns.conf\ninclude \"/tmp/pwn\"",
-		},
-	}
-
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			cfg := validAgentConfigForTest()
-			cfg.BIRD.Enabled = true
-			cfg.BIRD.ConfigureOnStart.Enabled = true
-			cfg.BIRD.ConfigureOnStart.Path = tc.path
-			err := ValidateAgentConfig(cfg)
-			assert.Error(t, err)
-			assert.Contains(t, err.Error(), "bird.config.path")
-		})
-	}
-}
-
-func TestValidateAgentConfig_BIRDMissingPrefixes(t *testing.T) {
-	// Note: anycast_prefixes is now optional (M5 uses protocol enable/disable)
-	// This test now verifies that protocol_name is required
-	cfg := validAgentConfigForTest()
-	cfg.BIRD.Enabled = true
-	cfg.BIRD.ProtocolName = "" // Missing required field
-	err := ValidateAgentConfig(cfg)
-	assert.Error(t, err)
-	assert.Contains(t, err.Error(), "protocol_name")
-}
-
-func TestValidateAgentConfig_InvalidBIRDProtocolIdentifiers(t *testing.T) {
-	tests := []struct {
-		name   string
-		mutate func(*AgentConfig)
-		want   string
-	}{
-		{
-			name: "legacy protocol name with hyphen",
-			mutate: func(cfg *AgentConfig) {
-				cfg.BIRD.ProtocolName = "anycast-1"
-			},
-			want: "bird.protocol_name",
-		},
-		{
-			name: "legacy protocol name starts with digit",
-			mutate: func(cfg *AgentConfig) {
-				cfg.BIRD.ProtocolName = "1anycast"
-			},
-			want: "bird.protocol_name",
-		},
-		{
-			name: "protocol names entry with command separator",
-			mutate: func(cfg *AgentConfig) {
-				cfg.BIRD.ProtocolName = ""
-				cfg.BIRD.ProtocolNames = []string{"anycast_1", "anycast; disable all;"}
-			},
-			want: "bird.protocol_names[1]",
-		},
-		{
-			name: "protocol names empty entry",
-			mutate: func(cfg *AgentConfig) {
-				cfg.BIRD.ProtocolName = ""
-				cfg.BIRD.ProtocolNames = []string{"anycast_1", ""}
-			},
-			want: "bird.protocol_names[1]",
-		},
-		{
-			name: "protocol config name with newline",
-			mutate: func(cfg *AgentConfig) {
-				cfg.BIRD.ProtocolName = ""
-				cfg.BIRD.Protocols = []BIRDProtocolConfig{
-					{Name: "anycast_1"},
-					{Name: "anycast_2\nconfigure"},
-				}
-			},
-			want: "bird.protocols[1].name",
-		},
-	}
-
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			cfg := validAgentConfigForTest()
-			cfg.BIRD.Enabled = true
-			tc.mutate(cfg)
-			err := ValidateAgentConfig(cfg)
-			assert.Error(t, err)
-			assert.Contains(t, err.Error(), tc.want)
-		})
-	}
-}
-
-func TestValidateAgentConfig_BIRDProtocolIdentifierPrecedence(t *testing.T) {
-	tests := []struct {
-		name   string
-		mutate func(*AgentConfig)
-	}{
-		{
-			name: "protocols take precedence over legacy fields",
-			mutate: func(cfg *AgentConfig) {
-				cfg.BIRD.Protocols = []BIRDProtocolConfig{{Name: "anycast_1"}}
-				cfg.BIRD.ProtocolNames = []string{"anycast; disable all;"}
-				cfg.BIRD.ProtocolName = "1anycast"
-			},
-		},
-		{
-			name: "protocol names take precedence over legacy protocol name",
-			mutate: func(cfg *AgentConfig) {
-				cfg.BIRD.ProtocolNames = []string{"anycast_1"}
-				cfg.BIRD.ProtocolName = "1anycast"
-			},
-		},
-	}
-
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			cfg := validAgentConfigForTest()
-			cfg.BIRD.Enabled = true
-			cfg.Health.TestRecord = "health.example.com."
-			tc.mutate(cfg)
-			err := ValidateAgentConfig(cfg)
-			assert.NoError(t, err)
-		})
-	}
-}
-
-func TestValidateAgentConfig_InvalidBIRDGeneratedConfigValues(t *testing.T) {
-	tests := []struct {
-		name   string
-		mutate func(*AgentConfig)
-		want   string
-	}{
-		{
-			name: "invalid router id",
-			mutate: func(cfg *AgentConfig) {
-				cfg.BIRD.ConfigureOnStart.RouterID = "router.example.com"
-			},
-			want: "bird.config.router_id",
-		},
-		{
-			name: "source ip with surrounding whitespace",
-			mutate: func(cfg *AgentConfig) {
-				cfg.BIRD.ConfigureOnStart.SourceIP = " 192.0.2.53 "
-			},
-			want: "bird.config.source_ip",
-		},
-		{
-			name: "invalid anycast prefix",
-			mutate: func(cfg *AgentConfig) {
-				cfg.BIRD.AnycastPrefixes = []string{"192.0.2.53/32; import all;"}
-			},
-			want: "bird.anycast_prefixes[0]",
-		},
-		{
-			name: "invalid protocol neighbor address",
-			mutate: func(cfg *AgentConfig) {
-				cfg.BIRD.Protocols[0].NeighborAddress = "neighbor.example.com"
-			},
-			want: "bird.protocols[0].neighbor_address",
-		},
-		{
-			name: "zero protocol neighbor asn",
-			mutate: func(cfg *AgentConfig) {
-				cfg.BIRD.Protocols[0].NeighborASN = 0
-			},
-			want: "bird.protocols[0].neighbor_asn",
-		},
-		{
-			name: "invalid legacy neighbor address",
-			mutate: func(cfg *AgentConfig) {
-				cfg.BIRD.Protocols = nil
-				cfg.BIRD.ConfigureOnStart.Neighbors = []BIRDNeighborConfig{
-					{Address: "neighbor.example.com", ASN: 65001},
-				}
-			},
-			want: "bird.config.neighbors[0].address",
-		},
-		{
-			name: "zero legacy neighbor asn",
-			mutate: func(cfg *AgentConfig) {
-				cfg.BIRD.Protocols = nil
-				cfg.BIRD.ConfigureOnStart.Neighbors = []BIRDNeighborConfig{
-					{Address: "192.0.2.1", ASN: 0},
-				}
-			},
-			want: "bird.config.neighbors[0].asn",
-		},
-	}
-
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			cfg := validAgentConfigForTest()
-			cfg.BIRD.Enabled = true
-			cfg.Health.TestRecord = "health.example.com."
-			cfg.BIRD.ConfigureOnStart.Enabled = true
-			cfg.BIRD.ConfigureOnStart.Path = "/etc/bird/arca-dns.conf"
-			cfg.BIRD.ConfigureOnStart.RouterID = "192.0.2.53"
-			cfg.BIRD.ConfigureOnStart.LocalAS = 65000
-			cfg.BIRD.ConfigureOnStart.SourceIP = "192.0.2.53"
-			cfg.BIRD.AnycastPrefixes = []string{"192.0.2.53/32", "2001:db8::53/128"}
-			cfg.BIRD.Protocols = []BIRDProtocolConfig{
-				{Name: "anycast_1", NeighborAddress: "192.0.2.1", NeighborASN: 65001},
-			}
-
-			tc.mutate(cfg)
-			err := ValidateAgentConfig(cfg)
-			assert.Error(t, err)
-			assert.Contains(t, err.Error(), tc.want)
-		})
-	}
-}
-
-func TestValidateAgentConfig_AllowsTrimmedBIRDAnycastPrefixes(t *testing.T) {
-	cfg := validAgentConfigForTest()
-	cfg.BIRD.Enabled = true
-	cfg.Health.TestRecord = "health.example.com."
-	cfg.BIRD.ConfigureOnStart.Enabled = true
-	cfg.BIRD.ConfigureOnStart.Path = "/etc/bird/arca-dns.conf"
-	cfg.BIRD.ConfigureOnStart.RouterID = "192.0.2.53"
-	cfg.BIRD.ConfigureOnStart.LocalAS = 65000
-	cfg.BIRD.ConfigureOnStart.SourceIP = "192.0.2.53"
-	cfg.BIRD.AnycastPrefixes = []string{" 192.0.2.53/32 ", ""}
-	cfg.BIRD.Protocols = []BIRDProtocolConfig{
-		{Name: "anycast_1", NeighborAddress: "192.0.2.1", NeighborASN: 65001},
-	}
-
-	err := ValidateAgentConfig(cfg)
-	assert.NoError(t, err)
 }
 
 func TestValidateAgentConfig_InvalidSyncInterval(t *testing.T) {
@@ -3002,52 +2708,45 @@ func TestValidateAgentConfig_AllowsEmptyHealthServerAddressDefaults(t *testing.T
 	assert.NoError(t, err)
 }
 
-func TestValidateAgentConfig_BIRDRequiresExplicitHealthRecord(t *testing.T) {
+func TestValidateAgentConfig_RoutingRequiresExplicitHealthRecord(t *testing.T) {
 	cfg := validAgentConfigForTest()
-	cfg.BIRD.Enabled = true
-
+	enableRoutingForTest(cfg)
 	err := ValidateAgentConfig(cfg)
 	assert.Error(t, err)
 	assert.Contains(t, err.Error(), "health.test_record")
 }
 
-func TestValidateAgentConfig_BIRDRequiresHealthZoneForRelativeRecord(t *testing.T) {
+func TestValidateAgentConfig_RoutingRequiresHealthZoneForRelativeRecord(t *testing.T) {
 	cfg := validAgentConfigForTest()
-	cfg.BIRD.Enabled = true
+	enableRoutingForTest(cfg)
 	cfg.Health.TestRecord = "www"
-
 	err := ValidateAgentConfig(cfg)
 	assert.Error(t, err)
 	assert.Contains(t, err.Error(), "health.test_zone")
 }
 
-func TestValidateAgentConfig_BIRDRequiresHealthZoneForMultiLabelRelativeRecord(t *testing.T) {
+func TestValidateAgentConfig_RoutingRequiresHealthZoneForMultiLabelRelativeRecord(t *testing.T) {
 	cfg := validAgentConfigForTest()
-	cfg.BIRD.Enabled = true
+	enableRoutingForTest(cfg)
 	cfg.Health.TestRecord = "www.edge"
-
 	err := ValidateAgentConfig(cfg)
 	assert.Error(t, err)
 	assert.Contains(t, err.Error(), "health.test_zone")
 }
 
-func TestValidateAgentConfig_BIRDAllowsExplicitHealthTarget(t *testing.T) {
+func TestValidateAgentConfig_RoutingAllowsExplicitHealthTarget(t *testing.T) {
 	cfg := validAgentConfigForTest()
-	cfg.BIRD.Enabled = true
+	enableRoutingForTest(cfg)
 	cfg.Health.TestZone = "example.com."
 	cfg.Health.TestRecord = "www"
-
-	err := ValidateAgentConfig(cfg)
-	assert.NoError(t, err)
+	assert.NoError(t, ValidateAgentConfig(cfg))
 }
 
-func TestValidateAgentConfig_BIRDAllowsAbsoluteHealthTarget(t *testing.T) {
+func TestValidateAgentConfig_RoutingAllowsAbsoluteHealthTarget(t *testing.T) {
 	cfg := validAgentConfigForTest()
-	cfg.BIRD.Enabled = true
+	enableRoutingForTest(cfg)
 	cfg.Health.TestRecord = "www.edge.example.com."
-
-	err := ValidateAgentConfig(cfg)
-	assert.NoError(t, err)
+	assert.NoError(t, ValidateAgentConfig(cfg))
 }
 
 func TestValidateAgentConfig_InvalidBackupVersions(t *testing.T) {

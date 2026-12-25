@@ -6,7 +6,7 @@
 各 1 台に適用します。失敗時は後続ホストへの展開を停止します。VM・ベアメタルともに
 Controller と Agent は別ホストに配置します。Linux、ホスト鍵を確認済みの SSH、
 Python 3、sudo、systemd、時刻同期、信頼できるパッケージリポジトリを準備します。
-Debian は `python3-apt` と `xz-utils`、EL は `python3-dnf` と NSD・Unbound・FRR または BIRD
+Debian は `python3-apt` と `xz-utils`、EL は `python3-dnf` と NSD・Unbound・FRR
 を提供するリポジトリ（必要に応じて EPEL）が必要です。Debian では依存パッケージが
 不足している場合に APT の一覧を更新します。新たに導入する依存サービスはインストール中の
 起動を抑止し、設定するまで自動起動も無効にします。既存のサービスは明示的に管理対象に
@@ -34,10 +34,10 @@ Debian は `python3-apt` と `xz-utils`、EL は `python3-dnf` と NSD・Unbound
    [割り当て・メンテナンス指示](../../docs/api.ja.md#拠点別のゾーン割り当て)を初期化してから
    Agent を展開します。更新前にはバックアップを取ります。
 4. NSD と経路設定を管理する場合に限り、Agent に `arca_nsd_config` と
-   `arca_frr_config`（BIRD は `arca_bird_config`）を指定します。構文検証後に対象サービスを起動します。
+   `arca_frr_config` を指定します。構文検証後に対象サービスを起動します。
    NSD では `/var/lib/nsd/zones`、ローカルの `nsd-control`、および
-   `include: "/etc/nsd/arca-dns-zones.conf"` を使用します。BIRD は広告対象の
-   プロトコルを **起動時無効** にし、明示的な経路フィルターを設定してください。
+   `include: "/etc/nsd/arca-dns-zones.conf"` を使用します。FRR の起動時設定には
+   agent 管理の `network` 文を入れず、明示的な経路フィルターを設定してください。
    待受アドレスとピア設定を事前に確認します。Unbound は別途管理します。
 
 ## 実行
@@ -77,20 +77,12 @@ UDP/TCP の DNS 応答や対向ルーターの受信経路を確認するコマ�
 stale でない経路を確認します。sudo は使いません。VTY は管理権限を持つため
 信頼できる SSH アカウントに限定してください。
 
-`arca_routing_backend` の既定は `frr` です。`arca_bird_config` 指定時は `bird` に
-なります。Agent YAML と揃え、移行前に撤回と旧デーモンの停止を済ませます。
+`arca_routing_backend` は `frr` を指定します。Agent YAML と揃えます。
 `arca_frr_config` には Agent 管理の network 文を除いた統合設定を指定します。
 `vtysh -C -f` で検証して bgpd を有効にします。`arca_frr_bfd: true` では
 Ansible 実行元の設定ファイルのトップレベルに `! ARCA_BFD_PROFILE`、`router bgp`
 内に対向ごとに `! ARCA_BFD_PEER 192.0.2.1` を記述します。プロファイルを追加し、
 bfdd を有効化して、指定した対向で BFD を確認します。解除時に bfdd は停止しません。
-
-対向が BIRD の場合は `backend: bird` を指定します。
-`host` は Python 3 と `birdc` を備えた対向のインベントリ名、`protocol` は対向側の
-BGP プロトコル名、`neighbor` は対向から見た Agent の IP アドレスです。
-SSH ユーザーが利用できる読み取り専用ソケット（BIRD 2 の例：
-`cli "/run/bird/observe.ctl" { restrict };`）を用意し、`socket` で指定します。
-既定は `/run/bird/bird.ctl` です。対向では sudo を使わず `birdc -r` を実行します。
 
 各対向で指定した相手との BGP が Established であり、そのセッションから全対象経路を
 unicast として受理したことを確認します。別ノードから同じ経路を受信していても
@@ -98,25 +90,13 @@ unicast として受理したことを確認します。別ノードから同じ
 再試行後も確認できない場合は次の Agent に進みません。DNS と実際の転送は引き続き
 `arca_verify_argv` で確認してください。
 
-BIRD Agent でシングルホップ BFD も有効にする場合は、対向側を先に設定します。`arca_bfd_interface`
-には単一のインターフェース名を指定します。`arca_config_remote: false` とし、
-Ansible 実行元の完全な `arca_bird_config`（Vault 対応）に次のコメント行を追加します。
-
-```bird
-# ARCA_BFD_PROTOCOL
-protocol bgp upstream {
-  # ARCA_BFD_PEER
-  # 既存の local、neighbor、チャネル、エクスポート設定
-}
-```
-
-トップレベルの印は 1 か所、対象 BGP ブロックの印は各 1 か所です。構文検証前に
-`protocol bfd arca_bfd` と `bfd on;` に展開します。インターフェースが空なら元の
-ファイルをそのまま配布します。有効時は全対向で該当アドレスの BFD が Up であることも
-要求します。アドレスの重複を避け、単純なプロトコル名と標準の BIRD 出力を使います。
-`arca_bfd_interval_ms`（10～60000、既定 200）と `arca_bfd_multiplier`（1～255、既定 3）
-は整数です。回線の揺らぎを検証し、BGP 再接続の待ち時間を確保します。
-設定変更時は BIRD が再起動するため、他ノードに余力がある状態で適用してください。
+FRR 対向でシングルホップ BFD を有効にする場合は、対向側を先に設定します。
+`arca_frr_bfd: true` とし、Ansible 実行元の FRR 設定のトップレベルに
+`! ARCA_BFD_PROFILE`、`router bgp` 内に対向ごとに `! ARCA_BFD_PEER 192.0.2.1` を
+記述します。プロファイルを追加し、bfdd を有効化して指定した対向で BFD を確認します。
+解除時に bfdd は停止しません。`arca_bfd_interval_ms`（10～60000、既定 200）と
+`arca_bfd_multiplier`（1～255、既定 3）は整数です。回線の揺らぎを検証し、
+BGP 再接続の待ち時間を確保します。
 
 ## 検証
 
@@ -124,7 +104,7 @@ protocol bgp upstream {
 既存の Debian Controller、Debian 13・AlmaLinux 10.3 Agent を `0.8.3-next.8` に更新しました。
 Agent では `arca_expected_prefixes: ["192.0.2.53/32"]` と
 `arca_verify_argv: [/usr/local/sbin/arca-lab-check, online]` を指定しました。
-NSD・BIRD 管理を含めて全 3 台で再実行時の変更は 0 件でした。ハッシュ不一致で
+NSD・経路管理を含めて全 3 台で再実行時の変更は 0 件でした。ハッシュ不一致で
 Controller から先に進まず、不正設定では Debian Agent の設定と PID を維持し、
 期待経路がない場合は AlmaLinux の更新前に停止しました。
 

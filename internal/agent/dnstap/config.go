@@ -75,6 +75,3 @@ server:
 
 	return buf.String(), nil
 }
-
-// BIRDConfig is a placeholder for potential BIRD configuration integration.
-// BIRD does not support DNSTap, so this is for future extensibility.

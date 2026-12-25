@@ -1,4 +1,4 @@
-package bird
+package routing
 
 import (
 	"context"
@@ -9,7 +9,7 @@ import (
 	"github.com/akam1o/arca-dns/internal/maintenance"
 )
 
-// Maintenance serializes operator instructions with health-driven BIRD commands.
+// Maintenance serializes operator instructions with health-driven routing commands.
 type Maintenance struct {
 	mu       sync.Mutex
 	loops    []*ControlLoop
@@ -31,7 +31,7 @@ func AttachMaintenance(ctx context.Context, loop any, dir, id string) (*Maintena
 		}
 	}
 	if len(m.loops) == 0 {
-		return nil, errors.New("maintenance requires active BIRD control")
+		return nil, errors.New("maintenance requires active routing control")
 	}
 	for _, l := range m.loops {
 		l.maintenance = m
@@ -76,7 +76,7 @@ func (m *Maintenance) Apply(ctx context.Context, policy string) error {
 	}
 	m.applied = ""
 	if maintenance.Held(policy) {
-		// Persist a hold even if BIRD is temporarily unreachable. Retry unacknowledged
+		// Persist a hold even if routing control is temporarily unreachable. Retry unacknowledged
 		// withdrawals on the next report, without permitting health-driven enables.
 		err := maintenance.Write(m.dir, m.id, policy)
 		if err = errors.Join(err, m.withdraw(ctx)); err != nil {

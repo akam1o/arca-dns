@@ -6,11 +6,9 @@ arca_config: ""
 arca_config_remote: false
 # Optional complete host configs, managed only on agents when supplied.
 arca_nsd_config: ""
-arca_bird_config: ""
 arca_frr_config: ""
-arca_routing_backend: "{{ 'bird' if arca_bird_config else 'frr' }}"
+arca_routing_backend: "frr"
 arca_frr_bfd: false
-arca_bfd_interface: ""
 arca_bfd_interval_ms: 200
 arca_bfd_multiplier: 3
 arca_routing_peers: []

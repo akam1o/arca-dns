@@ -1,5 +1,5 @@
 ---
-arca_router_package: "{{ 'frr' if arca_routing_backend == 'frr' else ('bird2' if arca_extension == 'deb' else 'bird') }}"
+arca_router_package: "frr"
 arca_unit: "arca-dns-{{ arca_component }}"
 arca_destination: "/etc/arca-dns/{{ arca_component }}.yaml"
 arca_cache: /var/cache/arca-dns-deploy
@@ -7,4 +7,3 @@ arca_extension: "{{ 'deb' if ansible_facts.os_family == 'Debian' else 'rpm' }}"
 arca_archive: "{{ arca_cache }}/arca-dns.{{ arca_extension }}"
 arca_deb_format: "${Package} ${Version} ${Architecture}"
 arca_rpm_format: "%{NAME} %{VERSION}-%{RELEASE} %{ARCH}"
-arca_bird_destination: "{{ '/etc/bird/bird.conf' if arca_extension == 'deb' else '/etc/bird.conf' }}"

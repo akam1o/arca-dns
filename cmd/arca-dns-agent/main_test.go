@@ -314,65 +314,21 @@ func TestStatusRouter_DoesNotExposeZoneDetails(t *testing.T) {
 	}
 }
 
-func TestStatusRouter_ExposesBIRDConfigFallback(t *testing.T) {
-	status := birdConfigRuntimeStatus{
-		Enabled:     true,
-		Status:      birdConfigStatusUsingExisting,
-		Path:        "/etc/bird/arca-dns.conf",
-		Error:       "render failed",
-		LastAttempt: time.Unix(123, 0),
-	}
-	router := newTestStatusRouterWithBIRDConfigStatus(config.MetricsConfig{
-		Enabled: true,
-		Path:    "/metrics",
-	}, status)
-
+func TestStatusRouter_OmitsRemovedBIRDConfig(t *testing.T) {
+	router := newTestStatusRouter(config.MetricsConfig{Enabled: true, Path: "/metrics"})
 	resp := httptest.NewRecorder()
-	req := httptest.NewRequest(http.MethodGet, "/status", nil)
-	router.ServeHTTP(resp, req)
-	if resp.Code != http.StatusOK {
-		t.Fatalf("GET /status status=%d, want %d", resp.Code, http.StatusOK)
-	}
-
-	var body map[string]interface{}
+	router.ServeHTTP(resp, httptest.NewRequest(http.MethodGet, "/status", nil))
+	var body map[string]any
 	if err := json.Unmarshal(resp.Body.Bytes(), &body); err != nil {
-		t.Fatalf("decode /status response: %v", err)
+		t.Fatal(err)
 	}
-	birdConfig, ok := body["bird_config"].(map[string]interface{})
-	if !ok {
-		t.Fatalf("GET /status missing bird_config")
+	if _, ok := body["bird_config"]; ok {
+		t.Fatal("GET /status still exposes removed bird_config")
 	}
-	if got := birdConfig["status"]; got != birdConfigStatusUsingExisting {
-		t.Fatalf("bird_config.status=%v, want %s", got, birdConfigStatusUsingExisting)
-	}
-	if got := birdConfig["error"]; got != status.Error {
-		t.Fatalf("bird_config.error=%v, want %s", got, status.Error)
-	}
-	if got := body["bgp_control_status"]; got != bgpControlStatusUnknown {
-		t.Fatalf("bgp_control_status=%v, want %s", got, bgpControlStatusUnknown)
-	}
-	if got, ok := body["bgp_announced"]; !ok || got != nil {
-		t.Fatalf("bgp_announced=%v, want null", got)
-	}
-
 	resp = httptest.NewRecorder()
-	req = httptest.NewRequest(http.MethodGet, "/metrics", nil)
-	router.ServeHTTP(resp, req)
-	if resp.Code != http.StatusOK {
-		t.Fatalf("GET /metrics status=%d, want %d", resp.Code, http.StatusOK)
-	}
-	metrics := resp.Body.String()
-	if !strings.Contains(metrics, `arca_dns_agent_bird_config_status{status="using_existing"} 1`) {
-		t.Fatalf("GET /metrics missing current BIRD config status:\n%s", metrics)
-	}
-	if !strings.Contains(metrics, `arca_dns_agent_bgp_control_status{status="unknown"} 1`) {
-		t.Fatalf("GET /metrics missing unknown BGP control status:\n%s", metrics)
-	}
-	if !strings.Contains(metrics, "arca_dns_agent_bgp_routes_announced -1") {
-		t.Fatalf("GET /metrics should report unknown BGP announcement state:\n%s", metrics)
-	}
-	if !strings.Contains(metrics, "arca_dns_agent_bird_config_last_attempt_timestamp_seconds 123") {
-		t.Fatalf("GET /metrics missing BIRD config attempt timestamp:\n%s", metrics)
+	router.ServeHTTP(resp, httptest.NewRequest(http.MethodGet, "/metrics", nil))
+	if strings.Contains(resp.Body.String(), "arca_dns_agent_bird_config") {
+		t.Fatal("GET /metrics still exposes removed BIRD config metrics")
 	}
 }
 
@@ -391,7 +347,7 @@ func TestStatusRouter_ReevaluatesBGPControlStatusPerRequest(t *testing.T) {
 	syncer := zonesync.NewSyncer(nil, nil, config.SyncConfig{MaxStaleness: time.Hour}, logger)
 	checker := health.NewCheckerWithOptions(config.HealthConfig{QueryTimeout: time.Millisecond}, health.CheckerOptions{}, logger)
 	routes := &toggleRouteStatus{announced: true}
-	router := newStatusServer(cfg, syncer, checker, routes, nil, birdConfigRuntimeStatus{}, logger).Handler
+	router := newStatusServer(cfg, syncer, checker, routes, nil, logger).Handler
 
 	check := func(wantStatus string, wantAnnounced any, wantMetric int) {
 		t.Helper()
@@ -523,7 +479,7 @@ func TestStartStatusServer_ReturnsBindError(t *testing.T) {
 		QueryTimeout: time.Millisecond,
 	}, health.CheckerOptions{}, logger)
 
-	server, err := startStatusServer(cfg, syncer, checker, nil, nil, birdConfigRuntimeStatus{}, logger)
+	server, err := startStatusServer(cfg, syncer, checker, nil, nil, logger)
 	if err == nil {
 		if server != nil {
 			_ = server.Close()
@@ -759,27 +715,14 @@ func newTestStatusRouter(metrics config.MetricsConfig) http.Handler {
 	return newTestStatusServer(metrics).Handler
 }
 
-func newTestStatusRouterWithBIRDConfigStatus(metrics config.MetricsConfig, status birdConfigRuntimeStatus) http.Handler {
-	return newTestStatusServerWithBIRDConfigStatus(metrics, status).Handler
-}
-
 func newTestStatusServer(metrics config.MetricsConfig) *http.Server {
-	return newTestStatusServerWithBIRDConfigStatus(metrics, birdConfigRuntimeStatus{})
-}
-
-func newTestStatusServerWithBIRDConfigStatus(metrics config.MetricsConfig, status birdConfigRuntimeStatus) *http.Server {
 	logger := zap.NewNop()
-	cfg := &config.AgentConfig{
-		Metrics: metrics,
-		BIRD: config.BIRDConfig{
-			Enabled: status.Enabled,
-		},
-	}
+	cfg := &config.AgentConfig{Metrics: metrics}
 	syncer := zonesync.NewSyncer(nil, nil, config.SyncConfig{
 		MaxStaleness: time.Hour,
 	}, logger)
 	checker := health.NewCheckerWithOptions(config.HealthConfig{
 		QueryTimeout: time.Millisecond,
 	}, health.CheckerOptions{}, logger)
-	return newStatusServer(cfg, syncer, checker, nil, nil, status, logger)
+	return newStatusServer(cfg, syncer, checker, nil, nil, logger)
 }

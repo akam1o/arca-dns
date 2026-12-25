@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/akam1o/arca-dns/internal/agent/bird"
+	"github.com/akam1o/arca-dns/internal/agent/routing"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/zap"
@@ -81,7 +81,7 @@ func TestEngine_RunWithStatusProcessesExistingChannel(t *testing.T) {
 	}, zap.NewNop())
 
 	statusChan := make(chan HealthStatus, 1)
-	signalChan := make(chan bird.HealthSignal, 1)
+	signalChan := make(chan routing.HealthSignal, 1)
 	statusChan <- HealthStatus{
 		Healthy: false,
 		Checks: map[CheckType]CheckResult{

@@ -1,4 +1,4 @@
-# Optional host guard for FRR and BIRD
+# Optional host guard for FRR
 
 [日本語](README.ja.md)
 
@@ -7,8 +7,8 @@ policies, `daemon --route-lock` holds an exclusive local file lock while
 controlling routes. The kernel releases it on exit. Every two seconds after
 the previous check finishes, the host timer runs `guard-routes`. If the lock
 is busy it exits without contacting the daemon. Otherwise it holds the lock while
-withdrawing dedicated networks or Static protocols, including when the
-controller or Kubernetes API is unavailable. The guard never enables routes.
+withdrawing dedicated networks, including when the controller or Kubernetes
+API is unavailable. The guard never enables routes.
 The agent waits up to five seconds for the lock before failing startup.
 
 ## Install on one drained node at a time
@@ -17,9 +17,7 @@ The agent waits up to five seconds for the lock before failing startup.
    a trusted `/usr/bin/arca-dns-agent` supporting both commands on the host
    and use the same version in the edge image. The guard reads no agent credentials.
 2. Run as root from this directory. Match the FRR AS and **all** managed prefixes.
-   For legacy BIRD change the lock group and unit `SupplementaryGroups` to `bird`
-   and use `PROTOCOLS="lab_dns"` instead of `ROUTE_ARGS`, listing all dedicated
-   disabled-at-boot Static protocols. Match the socket with `--socket` if needed.
+   Match the socket with `--socket` if needed.
 
    ```sh
    # First install only. Never replace the inode while either process runs.
@@ -51,7 +49,7 @@ and actual peer routes. A hung process retaining the lock, a broken socket,
 missing lock, host failure or an incomplete list still requires external
 fencing unless a supervisor can terminate the stalled process. The interval
 is not a withdrawal deadline. Drain and explicitly
-withdraw removed protocols before changing policies or the guard list.
+withdraw removed prefixes before changing policies or the guard list.
 
 ## Optional route loop watchdog
 
@@ -64,7 +62,7 @@ testing the other.
 The agent records progress after processing a health signal for **all**
 configured prefixes. Maintenance, failed DNS checks and offline recovery
 still count as progress. The watchdog detects stalls in this path; it does
-not assess controller connectivity, route correctness or BIRD command
+not assess controller connectivity, route correctness or FRR command
 success. Keep monitoring peer receipt, data expiry and DNS separately.
 
 - **systemd:** install `watchdog.conf` alongside `guard.conf` in
@@ -75,7 +73,7 @@ success. Keep monitoring peer receipt, data expiry and DNS separately.
   Verify `systemctl show arca-dns-agent -p WatchdogTimestamp -p NRestarts`
   across several intervals. Set the timeout to at least three health
   intervals (minimum 3s), allowing ample time for startup, local checks
-  and sequential BIRD operations. A short budget can cause restart loops.
+  and sequential FRR operations. A short budget can cause restart loops.
 - **Kubernetes:** apply `kubectl apply -k ../kubernetes/agent-watchdog`
   with the correct image and groups, replacing Pods individually. This
   includes the lock overlay. Requires probe-level termination grace support
@@ -87,7 +85,7 @@ success. Keep monitoring peer receipt, data expiry and DNS separately.
   grace period. Normal Pod deletion retains its separate grace period.
   Keep port 9090 exclusive. `/ready` may remain 503 during offline service.
 
-If the host, supervisor or BIRD socket fails, or a process cannot be killed,
+If the host, supervisor or FRR socket fails, or a process cannot be killed,
 isolate the node externally. To revert, remove only `watchdog.conf` and
 reload/restart, or reapply the guarded overlay and replace the Pod.
 

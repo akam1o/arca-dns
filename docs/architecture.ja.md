@@ -34,7 +34,7 @@ arca-dns は、BGP Anycast とコントロール/データプレーン分離ア�
 │  ├─ Zone Sync             │          │  ├─ Zone Sync            │
 │  ├─ NSD (Authoritative)   │          │  ├─ NSD (Authoritative)  │
 │  ├─ Unbound (Recursive)   │          │  ├─ Unbound (Recursive)  │
-│  ├─ BIRD (BGP Control)    │          │  ├─ BIRD (BGP Control)   │
+│  ├─ FRR (BGP Control)    │          │  ├─ FRR (BGP Control)   │
 │  └─ DNSTap Observability  │          │  └─ DNSTap Observability │
 │           │               │          │           │              │
 │           ▼               │          │           ▼              │
@@ -95,7 +95,6 @@ User → REST API → Validation → Backend Storage
 2. **プラグインインターフェイス**（`internal/agent/plugin/`）
    - `AuthoritativeServer`: 権威 DNS インターフェイス（NSD, Knot DNS）
    - `Resolver`: リカーシブ DNS インターフェイス（Unbound）
-   - `RouteController`: BGP ルート制御インターフェイス（BIRD, FRRouting）
    - 無効時用の Noop 実装あり
    - DNS サーバー実装を agent コアを変更せずに差し替え可能
 
@@ -111,11 +110,10 @@ User → REST API → Validation → Backend Storage
    - EDNS バッファサイズの強制（ECMP 安全のため 1232）
    - アダプタ経由で `Resolver` プラグインインターフェイスを実装
 
-5. **BIRD BGP 制御**（`internal/agent/bird/`）
-   - ヘルスに応じた経路 announce/withdraw
+5. **FRR BGP 制御**（`internal/agent/frr/`、`internal/agent/routing/`）
+   - FRR の `network` statement によるヘルス連動の経路 announce/withdraw
    - debounce を備えた状態機械（フラップ抑止）
    - 段階的劣化（レイテンシ悪化 vs ハード障害）
-   - アダプタ経由で `RouteController` プラグインインターフェイスを実装
 
 6. **DNSTap 可観測性**（`internal/agent/dnstap/`）
    - Unix socket 経由のバイナリクエリログ
@@ -131,7 +129,7 @@ Controller → Zone Sync → File Manager → NSD/Unbound
                                             ↓
                               Health Engine → State Machine
                                             ↓
-                              Route Manager → BIRD
+                              Route Manager → FRR
                                             ↓
                               BGP Route Announcement
 ```
@@ -332,9 +330,9 @@ RRSIG の有効期限のうち、先に到達する時点まで経路撤回の�
 
 **Anycast プレフィックスごとの判定**:
 
-`bird.prefix_policies` では BGP セッションを維持し、プレフィックスごとに専用の
-static プロトコルと独立した障害・復旧カウンターを使います。起動時に対象の static
-プロトコルを無効化し、全体同期またはオフライン復旧の成功を待ちます。その後は必須ゾーンごとに、
+`routing.prefix_policies` では BGP セッションを維持し、プレフィックスごとに専用の
+FRR `network` statement と独立した障害・復旧カウンターを使います。起動時に対象経路を
+撤回し、全体同期またはオフライン復旧の成功を待ちます。その後は必須ゾーンごとに、
 定期同期で最後に確認できた時点からのオフライン上限と RRSIG の期限を判定します。
 ゾーンの欠落、復元未確認の同期失敗、期限切れはそのゾーンを必須とする経路だけに、
 共通の DNS 応答確認の失敗は全経路に影響します。
@@ -389,7 +387,7 @@ static プロトコルと独立した障害・復旧カウンターを使いま�
 **External Services**:
 - NSD（権威 DNS）
 - Unbound（recursive DNS）
-- BIRD（BGP daemon）
+- FRR（BGP daemon）
 - Prometheus（metrics）
 - SQLite / PostgreSQL / MySQL / etcd / Git（storage）
 

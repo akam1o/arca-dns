@@ -15,9 +15,8 @@ BGP はホストの FRR が担当します。Pod は `hostNetwork` で DNS の�
    拠点、署名検証鍵、オフライン期限を設定します。必要な割り当てとメンテナンス指示を
    初期化します。HTTPS または保護されたトンネルで接続します。NSD、DNS 監視、
    署名検証、メトリクス、プレフィックス別制御を有効にし、Unbound と dnstap は
-   無効にします。FRR には広告フィルターとローカル経路を準備します。BIRD 継続時は
-   `../agent-bird` のソケット変更を適用し、専用 Static を起動時無効にします。
-   監視付き構成にも同じ変更が必要です。
+   無効にします。FRR には広告フィルターとローカル経路を準備します。BIRD は v1.0.0 で
+   廃止されたため、FRR を使用してください。
 2. systemd Agent を停止・無効化してバックアップを取ります。設定ファイルは
    `/etc/arca-edge/agent.yaml`（root:65532、0640、親ディレクトリは root 専用）に置きます。
    `nsd.zone_config_path` とホスト NSD の include には同じ
@@ -26,7 +25,7 @@ BGP はホストの FRR が担当します。Pod は `hostNetwork` で DNS の�
    中の Agent 管理ファイルを含め所有者を 65532:65532 にします。チェックポイント、
    隠しファイル、指示、include を維持し、新設時だけ空の include を作成します。
    NSD から同じパスでゾーンを読めるようにします。
-3. `/run/nsd/nsd.ctl` と `/run/frr/bgpd.vty`（BIRD は `/run/bird/bird.ctl`）を用意し、`stat -c %g` で確認した
+3. `/run/nsd/nsd.ctl` と `/run/frr/bgpd.vty` を用意し、`stat -c %g` で確認した
    GID を `supplementalGroups` に指定します。FRR 用ボリュームは `/run/frr` ディレクトリを
    マウントし、`bgpd` が VTY ソケットを再作成しても Agent が再接続できるようにします。
    同ディレクトリ内の他のファイルは Agent アカウントから読めないようにします。

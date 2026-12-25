@@ -57,8 +57,8 @@ Artifacts will be placed under `dist/`, including:
 
 The agent node expects these to be installed on the host:
 
-- Debian/Ubuntu (DEB): `bird2`, `nsd`, `unbound`
-- EL9 (RPM): `bird`, `nsd`, `unbound`
+- Debian/Ubuntu (DEB): `frr`, `nsd`, `unbound`
+- EL9 (RPM): `frr`, `nsd`, `unbound`
 
 ## Enable services
 

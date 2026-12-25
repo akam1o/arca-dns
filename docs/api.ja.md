@@ -142,7 +142,7 @@ HTTPS または保護されたループバックトンネルを使い、`allow_p
 1. Controller で `install -d -m 0700 -o arca-dns -g arca-dns /var/lib/arca-dns/maintenance`
    を実行し、このパスを `api.maintenance_dir` に設定して再起動します。
 2. 下記の PUT に `enabled:false` を指定し、各ノードの初期状態を登録します。
-   BIRD を有効化した Agent で `install -d -m 0700 /var/lib/arca-agent-maintenance`
+   経路制御を有効化した Agent で `install -d -m 0700 /var/lib/arca-agent-maintenance`
    を実行し、このパスを `controller.maintenance_dir` に設定します。1 台ずつ再起動し、
    復帰を確認します。ローカルに指示がなければ初回受信まで広告を抑止し、保存ファイルが
    壊れている場合は撤回後に起動を中止します。

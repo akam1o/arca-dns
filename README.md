@@ -8,6 +8,25 @@ English | [日本語](README.ja.md)
 
 arca-dns is a high-availability, scalable authoritative DNS system with BGP Anycast + ECMP and a split control/data plane architecture.
 
+## Upgrading to 1.0.0
+
+BIRD support has been removed; FRR is the only routing backend.
+
+- Before upgrading an agent, migrate it to FRR using the
+  [pre-1.0 migration and rollback guide](docs/production-readiness.md#pre-10-bird-migration-and-rollback).
+  The v1.0.0 agent rejects the legacy `bird:` configuration block and
+  `routing.backend: bird`. Use `routing.backend: frr`, `routing.local_as`,
+  `routing.socket_path` and `routing.prefix_policies`.
+- Packages now depend on FRR instead of `bird`/`bird2`. Remove the legacy BIRD
+  package after confirming FRR survives a reboot and receiver convergence.
+- The `bird_config` field in `/status` and the
+  `arca_dns_agent_bird_config_*` Prometheus metrics were removed. Use the FRR
+  daemon, BGP peer and BFD metrics instead.
+- `guard-routes` and the Ansible role support FRR only; remove BIRD-specific
+  variables (`arca_bird_config`, `arca_bfd_interface`, `PROTOCOLS`) and use
+  `arca_frr_config` with `arca_routing_backend: frr`.
+- The Kubernetes `agent-bird` overlay was removed. Use the FRR agent manifests.
+
 ## Upgrading to 0.12.0
 
 Existing single-controller and HA configurations need no changes; scheduled

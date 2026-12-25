@@ -25,7 +25,6 @@ COPY --from=build --chown=65532:65532 /out/agent-state /var/lib/arca-dns
 
 ENV ARCA_DNS_NSD_ENABLED=false \
     ARCA_DNS_UNBOUND_ENABLED=false \
-    ARCA_DNS_BIRD_ENABLED=false \
     ARCA_DNS_ROUTING_ENABLED=false \
     ARCA_DNS_DNSTAP_ENABLED=false \
     ARCA_DNS_NSD_ZONE_DIRECTORY=/var/lib/arca-dns/zones \

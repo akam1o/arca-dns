@@ -38,6 +38,7 @@
 | Debian 13・AlmaLinux 10.3 の VM | オフライン再起動、パッケージ更新、BIRD 互換性、Ansible 再実行時の変更なし、v0.12.0 への FRR 更新、Ansible `changed=0`、オフライン再起動、破損チェックポイント拒否と再同期 | |
 | systemd 上の FRR 10.3・10.6.1 | IPv4/IPv6 BGP と BFD、Debian 13・AlmaLinux 10.3 両方での `bgpd`・`bfdd`・`zebra` 個別 SIGKILL 復旧、receiver の経路撤回とローカル DNS 継続 | |
 | BIRD→FRR 移行・切り戻し | Debian 13・AlmaLinux 10.3 サイトを IPv4/IPv6 BGP・BFD 付き FRR へ移行し、BIRD へ切り戻し、再度 FRR へ移行。手順は[本番運用に向けた整備](docs/production-readiness.ja.md)に公開 | |
+| BIRD 廃止（v1.0.0） | 候補版 agent が旧 BIRD YAML を拒否し、Debian 13・AlmaLinux 10.3 で FRR の IPv4/IPv6 BFD 経路と DNS を維持、`bird_config` と BIRD 設定メトリクスを削除 | |
 | [K3s 2 ノード](deployments/lab/README.md#v0100-routing-reliability-and-observability-lab) | FRR デーモン再起動とソケット再作成からの Pod 交換なし復旧、BIRD サイトでの BFD 損失・収束 | |
 | デュアルスタック Anycast / 監視 / IPv6 | デュアルスタック UDP・TCP Anycast、片系撤回、BFD 損失・収束、実環境アラートと promtool テスト、IPv6 DNS 実通信 | |
 
@@ -47,10 +48,11 @@
 
 ### v1.0.0 — 本番運用に向けた整備と BIRD の廃止
 
-BIRD は非推奨です。サポート対象の全構成で FRR が障害試験に合格し、移行と切り戻しの
-手順を検証できた段階で廃止します。対応 OS、経路制御デーモン、導入方式の一覧を公開します。
-対応する VM 構成でオフライン再起動と破損・欠損状態の扱いを検証し、Ansible 再実行で
-変更がないことを確認します。物理ホストのハードウェア受入（NIC・ドライバ・ファーム
-ウェア・ブート）はリリース条件ではなく運用者の責任とします。対応マトリクス、移行・
-切り戻し手順、推奨する運用者向け受入チェックリストは
+サポート対象の全構成で FRR が障害試験に合格し、移行と切り戻しの手順を検証できた
+段階で BIRD を廃止します。v1.0.0 の経路制御 backend は FRR のみで、旧 `bird` 設定は
+拒否されるため更新前に移行が必要です。対応 OS、経路制御デーモン、導入方式の一覧を
+公開します。対応する VM 構成でオフライン再起動と破損・欠損状態の扱いを検証し、
+Ansible 再実行で変更がないことを確認します。物理ホストのハードウェア受入（NIC・
+ドライバ・ファームウェア・ブート）はリリース条件ではなく運用者の責任とします。
+対応マトリクス、1.0 以前の移行・切り戻し手順、推奨する運用者向け受入チェックリストは
 [本番運用に向けた整備と経路制御の移行](docs/production-readiness.ja.md)を参照してください。

@@ -53,12 +53,6 @@ jobs:
           mkdir -p "$GOCACHE"
           make test
 
-      - name: BIRD peer route lifecycle
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends bird2
-          PATH="$PATH:/usr/sbin" go test -count=1 -v -tags=integration -run '^TestBIRDPeer' ./internal/agent/bird
-
   vulncheck:
     runs-on: ubuntu-latest
     env:

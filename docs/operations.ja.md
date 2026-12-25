@@ -118,40 +118,34 @@ sync:
 破損、検証鍵の廃止、オフライン上限の延長、期限切れの場合はオンライン同期が必要です。
 ファイルの置き換えや削除の前に復旧情報を無効化するため、更新中に停止した場合も
 オンライン同期が必要になることがあります。古いディレクトリのバックアップを復旧に
-使わないでください。エージェント起動前の広告を防ぐため、BIRD の経路広告元は初期状態で
-無効にします。新規構成では FRR を使用してください。対応マトリクス、BIRD→FRR の
-移行・切り戻し、物理ホスト受入チェックリストは
+使わないでください。エージェントは起動時に管理対象の FRR 経路を撤回し、正常な同期または
+検証済みチェックポイントを得るまで広告しません。対応マトリクス、1.0 以前からの
+BIRD→FRR の移行・切り戻し、物理ホスト受入チェックリストは
 [本番運用に向けた整備と経路制御の移行](production-readiness.ja.md)を参照してください。
 
 ### プレフィックス単位の経路制御
 
-手動管理の `bird.conf` で、プレフィックスごとに初期状態を無効にした専用の static
-プロトコルを用意し、BGP の export 対象を意図した経路に制限します。エージェントは
-プロトコルの種類を確認しますが、無効なプロトコルの経路までは確認できません。
-設定したプレフィックスとの対応は受信側で検証してください。
+手動管理の `/etc/frr/frr.conf` で、意図したプレフィックスだけを BGP export 対象にし、
+agent 管理の `network` statement は起動時設定に含めません。エージェントは設定した
+local AS の address-family に `network <prefix>` を追加・削除します。設定した
+プレフィックスとの対応は受信側で検証してください。
 
-```bird
-protocol static dns_a { disabled; ipv4; route 192.0.2.53/32 blackhole; }
-protocol static dns_b { disabled; ipv4; route 192.0.2.54/32 blackhole; }
-```
-
-対象ノードを配信から外し、従来の共通経路と `bird.protocols`、`protocol_name`、
-`protocol_names`、`anycast_prefixes` を削除します。設定の自動生成を無効にし、
-共通の DNS 応答確認には個別の必須ゾーンに依存しないレコードを使います。
-以下を `agent.yaml` に反映します。
+対象ノードを配信から外し、以下を `agent.yaml` に反映します。
 
 ```yaml
 sync:
   max_staleness: 5m
   max_offline_duration: 1h
-bird:
+routing:
+  backend: frr
   enabled: true
+  local_as: 64511
+  socket_path: /run/frr/bgpd.vty
+  command_timeout: 5s
   prefix_policies:
     - prefix: 192.0.2.53/32
-      protocol: dns_a
       required_zones: [a.example.]
     - prefix: 192.0.2.54/32
-      protocol: dns_b
       required_zones: [b.example.]
 ```
 
@@ -162,18 +156,18 @@ bird:
 全体ヘルスと `/ready` は引き続き同期障害を報告します。配信に戻す前に上流で実際の
 経路受信を確認してください。
 
-### BGP 経路変更の結合試験
+### BGP 経路変更の試験
 
-Go と BIRD 2（Debian/Ubuntu では `bird2`）を導入したテスト用 Linux 環境で実行します。
+FRR 経路ドライバーとヘルス連動状態機械の単体テストを実行します。
 
 ```sh
-PATH="$PATH:/usr/sbin" go test -count=1 -v -tags=integration -run '^TestBIRDPeer' ./internal/agent/bird
+go test ./internal/agent/frr ./internal/agent/routing
 ```
 
-一時的な制御ソケットを使い、`127.0.0.1:1179` と `127.0.0.2:1179` で BIRD を起動します。
-カーネルへの経路反映は行いません。エージェントの BIRD 制御ループにヘルス判定結果を
-入力し、起動・撤回・復旧・停止時に受信側で `192.0.2.53/32` の有無を確認します。
-本番用ソケットへの接続や DNS の応答確認は行いません。
+実環境で変更する場合は、使い捨ての FRR ホストまたは staging サイトでノードを配信から
+外し、設定を適用して `/status` のプレフィックス状態を確認した後、受信側で
+`vtysh -c "show bgp ipv4 unicast"` と `vtysh -c "show bgp ipv6 unicast"` を確認します。
+配信から外さずに本番 VTY socket で試験しないでください。
 
 ### ログ監視
 
@@ -531,9 +525,10 @@ systemctl restart arca-dns-agent
 # Check health status
 curl http://localhost:9090/status | jq '.health'
 
-# Check BIRD status
-birdc show protocols
-birdc show route
+# Check FRR status
+vtysh -c "show bgp summary"
+vtysh -c "show bgp ipv4 unicast"
+vtysh -c "show bgp ipv6 unicast"
 
 # Check NSD status
 nsd-control status

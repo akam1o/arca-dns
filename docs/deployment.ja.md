@@ -7,7 +7,7 @@
 arca-dns は control plane と data plane を分けてデプロイします。
 
 - **Controller**（`arca-dns-controller`）: REST API、ゾーン管理、DNSSEC 署名、署名済みゾーン配布
-- **Agent**（`arca-dns-agent`）: 署名済みゾーンを同期し、エッジノード上の NSD/Unbound/BIRD を制御
+- **Agent**（`arca-dns-agent`）: 署名済みゾーンを同期し、エッジノード上の NSD/Unbound/FRR を制御
 
 推奨する本番トポロジ:
 
@@ -23,12 +23,12 @@ Controller から順にパッケージを更新し、設定検証と Agent ご�
 
 | 方式 | 主な用途 | 備考 |
 | --- | --- | --- |
-| DEB/RPM + systemd | agent、本番 VM/ベアメタル | NSD/Unbound/BIRD をホスト上で制御しやすい |
+| DEB/RPM + systemd | agent、本番 VM/ベアメタル | NSD/Unbound/FRR をホスト上で制御しやすい |
 | Controller コンテナ | controller の軽量運用 | image は distroless nonroot。`/var/lib/arca-dns` の書き込み権限に注意 |
 | Docker Compose | ローカル検証、単一ホスト検証 | `deployments/compose/controller-mysql/` は controller + MySQL の例 |
 | Kubernetes | controller のクラスタ運用 | agent は通常クラスタ外のエッジノードで動かす |
 
-agent container image には `arca-dns-agent` のみが含まれ、既定では同期専用 mode で動きます。NSD/Unbound/BIRD/DNSTap 連携は無効化され、zone は `/var/lib/arca-dns/zones` に書き込まれ、status listener は `0.0.0.0:9090` に bind します。container でホスト連携を有効化する場合は、対応するホスト側 binary、socket、config、書き込み可能な data path を mount してください。本番の edge node では通常、DEB/RPM + systemd の方が適しています。
+agent container image には `arca-dns-agent` のみが含まれ、既定では同期専用 mode で動きます。NSD/Unbound/FRR/DNSTap 連携は無効化され、zone は `/var/lib/arca-dns/zones` に書き込まれ、status listener は `0.0.0.0:9090` に bind します。container でホスト連携を有効化する場合は、対応するホスト側 binary、socket、config、書き込み可能な data path を mount してください。本番の edge node では通常、DEB/RPM + systemd の方が適しています。
 
 ## 共通の前提条件
 
@@ -42,14 +42,14 @@ agent container image には `arca-dns-agent` のみが含まれ、既定では�
 
 ### Agent
 
-- NSD、Unbound、FRR がエッジノードにインストール済みであること（FRR が既定の経路制御 backend。BIRD 2.x/3.x は移行期間中の非推奨レガシー）
-  - Debian/Ubuntu: FRR パッケージは `frr`、レガシー BIRD は `bird2`
-  - EL/RHEL: FRR パッケージは `frr`（必要に応じて EPEL）、レガシー BIRD は `bird`
+- NSD、Unbound、FRR がエッジノードにインストール済みであること
+  - Debian/Ubuntu: FRR パッケージは `frr`
+  - EL/RHEL: FRR パッケージは `frr`（必要に応じて EPEL）
 - `nsd.zone_directory` が agent から書き込み可能であること
 - `nsd.conf` から agent 管理の NSD zone file を include すること:
   `include: "/etc/nsd/arca-dns-zones.conf"`
-- NSD/Unbound/FRR（またはレガシー BIRD）の reload/control コマンドを agent 実行ユーザーが実行できること
-- 対応プラットフォーム一覧と BIRD→FRR の移行・切り戻し手順は[本番運用に向けた整備と経路制御の移行](production-readiness.ja.md)を参照すること
+- NSD/Unbound/FRR の reload/control コマンドを agent 実行ユーザーが実行できること
+- 対応プラットフォーム一覧と 1.0 以前からの BIRD→FRR 移行・切り戻し手順は[本番運用に向けた整備と経路制御の移行](production-readiness.ja.md)を参照すること
 - DNS 53/TCP+UDP をエッジノードから公開できること
 - BGP セッション用の到達性、local ASN、neighbor ASN、source IP が決まっていること
 
@@ -270,8 +270,6 @@ sudo apt-get install frr nsd unbound arca-dns
 # EL/RHEL 系
 sudo dnf install frr nsd unbound arca-dns
 
-# レガシー BIRD 構成のみ（非推奨・FRR へ移行）:
-# Debian/Ubuntu: bird2、EL/RHEL: bird
 ```
 
 パッケージは次のファイルを配置します。
@@ -303,7 +301,7 @@ sudo dnf install frr nsd unbound arca-dns
 - DNSSEC 有効時は `/etc/arca-dns/master.key` または `ARCA_DNS_DNSSEC_MASTER_KEY_B64` を設定する
 - `storage.artifact_directory` と `dnssec.key_directory` が service から書き込み可能であることを確認する
 
-パッケージ版 controller は `arca-dns` service user で起動します。agent は NSD/Unbound/BIRD の制御のため root を維持しますが、systemd unit で sandboxing され、設定済みの DNS、BIRD、state、log、runtime path のみを書き込み可能にしています。path を変更する場合は、権限または systemd drop-in も合わせて調整してください。
+パッケージ版 controller は `arca-dns` service user で起動します。agent は NSD/Unbound/FRR の制御のため root を維持しますが、systemd unit で sandboxing され、設定済みの DNS、FRR、state、log、runtime path のみを書き込み可能にしています。path を変更する場合は、権限または systemd drop-in も合わせて調整してください。
 
 ### 3. agent を設定
 
@@ -316,7 +314,7 @@ sudo dnf install frr nsd unbound arca-dns
 - `controller.allow_plaintext_api_key`: 信頼済みの loopback 以外の HTTP transport で API キーを使う場合だけ `true`
 - `nsd.enabled`, `nsd.zone_directory`, `nsd.control_path`
 - `unbound.enabled`, `unbound.control_path`
-- `routing.backend`（既定 `frr`、レガシー `bird`）、`routing.enabled`、`routing.local_as`、`routing.socket_path`、`routing.prefix_policies`（レガシーは `bird.enabled`、`bird.protocols`、`bird.socket_path`）
+- `routing.backend`（`frr`）、`routing.enabled`、`routing.local_as`、`routing.socket_path`、`routing.prefix_policies`
 - `health.nsd_server`, `health.unbound_server`, `health.test_zone`, `health.test_record`
 
 `health.test_record` が相対名の場合は、提供する zone を `health.test_zone`
@@ -331,7 +329,7 @@ primary group を使ってください。パッケージ版 agent は primary gr
 `arca-dns` で起動するため、DNS daemon user を `arca-dns` group に追加する
 構成を標準とします。
 
-FRR が既定の経路制御 backend です。peer、export filter、BFD profile は `/etc/frr/frr.conf` に置き、起動時設定には agent 管理の `network` statement を入れません。設定例は [agent 設定例](../configs/agent.example.yaml)と[移行ガイド](production-readiness.ja.md#bird-から-frr-への移行)を参照してください。
+FRR が経路制御 backend です。peer、export filter、BFD profile は `/etc/frr/frr.conf` に置き、起動時設定には agent 管理の `network` statement を入れません。設定例は [agent 設定例](../configs/agent.example.yaml)と[1.0 以前からの移行ガイド](production-readiness.ja.md#10-以前の-bird-移行と切り戻し)を参照してください。
 
 ```yaml
 routing:
@@ -347,33 +345,6 @@ routing:
     failure_threshold: 3
     recovery_threshold: 3
     min_state_duration: 30s
-```
-
-レガシー BIRD: BIRD config を agent から生成する場合は、メインの `bird.conf` に生成ファイルを include してください。
-
-```bird
-include "/etc/bird/arca-dns-anycast.conf";
-```
-
-agent 側の設定例:
-
-```yaml
-bird:
-  enabled: true
-  socket_path: "/var/run/bird/bird.ctl"
-  protocols:
-    - name: "anycast_1"
-      neighbor_address: "10.0.0.1"
-      neighbor_asn: 64512
-  anycast_prefixes:
-    - "192.0.2.53/32"
-    - "2001:db8::53/128"
-  config:
-    enabled: true
-    path: "/etc/bird/arca-dns-anycast.conf"
-    router_id: "10.0.0.5"
-    local_as: 65001
-    source_ip: "10.0.0.5"
 ```
 
 ### 4. systemd service を起動
@@ -436,7 +407,7 @@ curl http://localhost:8080/ready
 curl -H "X-API-Key: $ARCA_DNS_API_KEY" http://localhost:8080/api/v1/zones
 ```
 
-agent は通常、NSD/Unbound/BIRD を制御するエッジノードの OS 上で動かし、`controller.url` を Compose ホストに向けます。
+agent は通常、NSD/Unbound/FRR を制御するエッジノードの OS 上で動かし、`controller.url` を Compose ホストに向けます。
 
 ## Kubernetes
 
@@ -579,13 +550,6 @@ vtysh -c "show bgp ipv4 unicast"
 vtysh -c "show bfd peers"
 ```
 
-レガシー BIRD:
-
-```bash
-birdc show protocols
-birdc show route
-```
-
 ## ロールアウトとバックアップ
 
 - controller backend を変更する前に、backend native のバックアップを取得する
@@ -602,9 +566,9 @@ birdc show route
 | controller が master key エラーで起動しない | DNSSEC 有効だが master key がない | `ARCA_DNS_DNSSEC_MASTER_KEY_B64` または `/etc/arca-dns/master.key` を設定する |
 | MySQL/PostgreSQL で table not found | SQL スキーマ未適用 | `migrations/<backend>/` 配下の backend schema を、必要な `*.up.sql` も含めて番号順に適用してから起動する |
 | container が `/var/lib/arca-dns` に書けない | distroless nonroot image の UID と volume 権限が合っていない | volume を UID/GID `65532` で書けるようにする。Kubernetes base は `fsGroup: 65532` を設定済み |
-| agent container が NSD/Unbound/BIRD を reload できない | image にホスト DNS/BGP 制御ツールが含まれない | 必要なホスト binary/socket/config を mount するか、それらの連携を無効化する |
+| agent container が NSD/Unbound/FRR を reload できない | image にホスト DNS/BGP 制御ツールが含まれない | 必要なホスト binary/socket/config を mount するか、それらの連携を無効化する |
 | agent `/ready` が 503 | 初回同期未完了、または sync stale | controller URL/API key、zone 一覧、agent ログを確認する |
-| BGP が announce されない | health check 失敗、FRR VTY socket 権限、peer/export policy 不足、またはレガシー BIRD socket/protocol 名不一致 | `curl :9090/status`, `vtysh -c "show bgp summary"` / `birdc show protocols`, agent ログを確認する |
+| BGP が announce されない | health check 失敗、FRR VTY socket 権限、peer/export policy 不足 | `curl :9090/status`, `vtysh -c "show bgp summary"`, agent ログを確認する |
 
 ## 次のステップ
 

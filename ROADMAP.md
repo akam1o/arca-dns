@@ -39,6 +39,7 @@ routes during a controller outage.
 | Debian 13 and AlmaLinux 10.3 VMs | Offline restart, package upgrades, BIRD compatibility and repeatable Ansible runs; v0.12.0 FRR upgrade, Ansible `changed=0`, offline reboot and corrupt-checkpoint rejection/resync | |
 | FRR 10.3 and 10.6.1 on systemd | IPv4/IPv6 BGP and BFD; independent `bgpd`, `bfdd` and `zebra` SIGKILL recovery on both Debian 13 and AlmaLinux 10.3 with receiver withdrawal and local DNS continuity | |
 | BIRD to FRR migration/rollback | Debian 13 and AlmaLinux 10.3 sites migrated to FRR with IPv4/IPv6 BGP and BFD, rolled back to BIRD, and migrated again; procedure published in the [production-readiness guide](docs/production-readiness.md) | |
+| BIRD removal (v1.0.0) | Candidate agent rejected legacy BIRD YAML, kept FRR IPv4/IPv6 BFD routing and DNS healthy, and removed `bird_config`/BIRD config metrics on Debian 13 and AlmaLinux 10.3 | |
 | [Two-node K3s lab](deployments/lab/README.md#v0100-routing-reliability-and-observability-lab) | Live FRR daemon restart and socket replacement recovery without Pod replacement; BFD loss and convergence with BIRD sites | |
 | Dual-stack Anycast / Monitoring / IPv6 | Dual-stack UDP/TCP Anycast, per-family withdrawal, BFD loss/convergence; live alerts and promtool tests; end-to-end IPv6 DNS | |
 
@@ -48,12 +49,14 @@ Versions indicate priorities. Dates and scope remain open.
 
 ### v1.0.0 — Production readiness and BIRD retirement
 
-BIRD is deprecated. Remove it only after FRR passes the outage tests across
-supported deployment methods and operators have a tested migration and rollback
-procedure. Publish the supported OS, routing daemon and deployment matrix.
-Validate offline reboot and corrupt/missing state handling on the supported VM
-configurations, and repeat Ansible with zero changes. Physical-host hardware
-acceptance (NIC/driver/firmware/boot) is the operator's responsibility rather
-than a release gate. See the [production readiness and routing migration guide](docs/production-readiness.md)
-for the supported matrix, migration/rollback procedure and recommended
+Remove BIRD after FRR passes the outage tests across supported deployment
+methods and the migration/rollback procedure is tested. FRR is the only routing
+backend in v1.0.0; legacy `bird` configuration is rejected and must be migrated
+before upgrading. Publish the supported OS, routing daemon and deployment
+matrix. Validate offline reboot and corrupt/missing state handling on the
+supported VM configurations, and repeat Ansible with zero changes.
+Physical-host hardware acceptance (NIC/driver/firmware/boot) is the operator's
+responsibility rather than a release gate. See the
+[production readiness and routing migration guide](docs/production-readiness.md)
+for the supported matrix, pre-1.0 migration/rollback procedure and recommended
 operator acceptance checklist.

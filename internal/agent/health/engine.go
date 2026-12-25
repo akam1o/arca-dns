@@ -4,7 +4,7 @@ import (
 	"context"
 	"time"
 
-	"github.com/akam1o/arca-dns/internal/agent/bird"
+	"github.com/akam1o/arca-dns/internal/agent/routing"
 	"go.uber.org/zap"
 )
 
@@ -37,7 +37,7 @@ func NewEngine(checker *Checker, config EngineConfig, logger *zap.Logger) *Engin
 
 // Run runs the health engine, processing health check results.
 // It sends signals to the signalChan when health status changes.
-func (e *Engine) Run(ctx context.Context, signalChan chan<- bird.HealthSignal) error {
+func (e *Engine) Run(ctx context.Context, signalChan chan<- routing.HealthSignal) error {
 	statusChan := make(chan HealthStatus, 1)
 
 	// Start the checker
@@ -47,7 +47,7 @@ func (e *Engine) Run(ctx context.Context, signalChan chan<- bird.HealthSignal) e
 }
 
 // RunWithStatus processes health check results from an existing checker loop.
-func (e *Engine) RunWithStatus(ctx context.Context, statusChan <-chan HealthStatus, signalChan chan<- bird.HealthSignal) error {
+func (e *Engine) RunWithStatus(ctx context.Context, statusChan <-chan HealthStatus, signalChan chan<- routing.HealthSignal) error {
 	for {
 		select {
 		case <-ctx.Done():
@@ -72,7 +72,7 @@ func (e *Engine) RunWithStatus(ctx context.Context, statusChan <-chan HealthStat
 // Returns (signal, shouldSend).
 // With threshold=1 (recommended), shouldSend is true for every status change.
 // State machine handles multi-failure/recovery thresholds.
-func (e *Engine) processHealthStatus(status HealthStatus) (bird.HealthSignal, bool) {
+func (e *Engine) processHealthStatus(status HealthStatus) (routing.HealthSignal, bool) {
 	now := status.LastCheck
 	if now.IsZero() {
 		now = time.Now()
@@ -107,7 +107,7 @@ func (e *Engine) processHealthStatus(status HealthStatus) (bird.HealthSignal, bo
 	}
 
 	// Build signal
-	signal := bird.HealthSignal{
+	signal := routing.HealthSignal{
 		ObservedAt: now,
 	}
 

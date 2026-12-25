@@ -13,16 +13,13 @@
       - arca_verify_argv is sequence and arca_verify_argv is not string
       - arca_expected_prefixes is sequence and arca_expected_prefixes is not string
       - arca_component == 'agent' or arca_expected_prefixes | length == 0
-      - arca_component == 'agent' or (arca_bird_config == '' and arca_nsd_config == '')
-      - arca_routing_backend in ['frr', 'bird']
-      - not arca_bird_config or arca_routing_backend == 'bird'
-      - not arca_frr_config or (arca_component == 'agent' and arca_routing_backend == 'frr')
+      - arca_component == 'agent' or arca_nsd_config == ''
+      - arca_routing_backend == 'frr'
+      - not arca_frr_config or arca_component == 'agent'
       - arca_frr_bfd is boolean
       - not arca_frr_bfd or (arca_frr_config | length > 0 and not arca_config_remote)
       - arca_routing_peers is sequence and arca_routing_peers is not string and arca_routing_peers is not mapping
       - not arca_routing_peers or (arca_component == 'agent' and arca_expected_prefixes | length > 0)
-      - arca_bfd_interface is string
-      - not arca_bfd_interface or (arca_bird_config | length > 0 and not arca_config_remote)
       - arca_retries | int > 0 and arca_delay | int >= 0
       - arca_ready_url.endswith('/ready')
       - arca_status_token == '' or arca_ready_url is match('^https://|^http://(127\.0\.0\.1|localhost|\[::1\])(:[0-9]+)?/')
@@ -31,10 +28,8 @@
   ansible.builtin.assert:
     that:
       - item.host in groups['all']
-      - item.backend | default('frr') in ['frr', 'bird']
-      - item.backend | default('frr') != 'bird' or item.protocol is match('^[A-Za-z_][A-Za-z0-9_]*$')
+      - item.backend | default('frr') == 'frr'
       - item.neighbor is string and item.neighbor | length > 0
-      - item.socket | default('/run/bird/bird.ctl') is match('^/')
   loop: "{{ arca_routing_peers }}"
 
 - name: Protect the deployment cache
@@ -100,7 +95,7 @@
 # at boot. services.yml enables requested units after validating their files.
 - name: Keep newly installed Debian daemons disabled until configured
   ansible.builtin.systemd_service:
-    name: "{{ 'bird' if item.item == 'bird2' else item.item }}"
+    name: "{{ item.item }}"
     enabled: false
   loop: "{{ arca_deb_dependencies.results }}"
   loop_control:
@@ -164,17 +159,6 @@
     mode: "0700"
   when: arca_component == 'agent' and arca_maintenance
 
-# The agent unit includes this path in ReadWritePaths even though the RPM
-# ships its main BIRD configuration directly under /etc.
-- name: Provide the BIRD include path for the RPM agent sandbox
-  ansible.builtin.file:
-    path: /etc/bird
-    state: directory
-    owner: root
-    group: bird
-    mode: "0750"
-  when: arca_component == 'agent' and arca_extension == 'rpm' and arca_routing_backend == 'bird'
-
 - name: Validate configuration before atomic replacement
   ansible.builtin.copy:
     src: "{{ arca_config }}"
@@ -196,7 +180,7 @@
 
 - name: Configure host DNS and routing when explicitly requested
   ansible.builtin.import_tasks: services.yml
-  when: arca_component == 'agent' and (arca_nsd_config | length > 0 or arca_bird_config | length > 0 or arca_frr_config | length > 0)
+  when: arca_component == 'agent' and (arca_nsd_config | length > 0 or arca_frr_config | length > 0)
 
 - name: Read the last successfully started deployment
   ansible.builtin.stat:
@@ -216,7 +200,7 @@
     daemon_reload: "{{ arca_deb.changed or arca_rpm.changed }}"
     state: >-
       {{ 'restarted' if arca_deb.changed or arca_rpm.changed or arca_config_copy.changed
-         or arca_nsd_unit.changed | default(false) or arca_bird_unit.changed | default(false)
+         or arca_nsd_unit.changed | default(false)
          or arca_frr_unit.changed | default(false)
          or arca_applied.stat.checksum | default('') != arca_fingerprint | hash('sha256')
          else 'started' }}
@@ -263,12 +247,9 @@
 
 - name: Require each peer to receive all prefixes from this agent
   arca_routing_peer:
-    backend: "{{ item.backend | default('frr') }}"
-    socket: "{{ item.socket | default('/run/bird/bird.ctl') }}"
-    protocol: "{{ item.protocol | default(omit) }}"
     neighbor: "{{ item.neighbor }}"
     prefixes: "{{ arca_expected_prefixes }}"
-    bfd: "{{ arca_frr_bfd or arca_bfd_interface | length > 0 }}"
+    bfd: "{{ arca_frr_bfd }}"
   delegate_to: "{{ item.host }}"
   become: false
   loop: "{{ arca_routing_peers }}"

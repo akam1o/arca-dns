@@ -57,8 +57,8 @@ goreleaser release --snapshot --clean
 
 agent ノードでは、ホスト側に以下がインストールされている想定です。
 
-- Debian/Ubuntu（DEB）: `bird2`, `nsd`, `unbound`
-- EL9（RPM）: `bird`, `nsd`, `unbound`
+- Debian/Ubuntu（DEB）: `frr`, `nsd`, `unbound`
+- EL9（RPM）: `frr`, `nsd`, `unbound`
 
 ## サービスを有効化
 

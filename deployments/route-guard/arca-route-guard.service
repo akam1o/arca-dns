@@ -1,6 +1,6 @@
 [Unit]
 Description=Withdraw orphaned arca-dns routes
-After=frr.service bird.service
+After=frr.service
 # The timer already limits execution to one run per two seconds.
 StartLimitIntervalSec=0
 

@@ -9,7 +9,7 @@ import (
 	"testing/synctest"
 	"time"
 
-	"github.com/akam1o/arca-dns/internal/agent/bird"
+	"github.com/akam1o/arca-dns/internal/agent/routing"
 	"github.com/gin-gonic/gin"
 	"go.uber.org/zap"
 )
@@ -19,7 +19,7 @@ func TestRouteWatchdogConfiguration(t *testing.T) {
 	t.Setenv("WATCHDOG_USEC", "")
 	t.Setenv("NOTIFY_SOCKET", "")
 	start := func() error {
-		return startRouteWatchdog(t.Context(), &bird.PrefixLoop{}, 10*time.Second, zap.NewNop())
+		return startRouteWatchdog(t.Context(), &routing.PrefixLoop{}, 10*time.Second, zap.NewNop())
 	}
 	if err := start(); err != nil {
 		t.Fatalf("disabled watchdog: %v", err)

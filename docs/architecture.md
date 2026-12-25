@@ -34,7 +34,7 @@ arca-dns is a BGP Anycast DNS system with split control/data plane architecture 
 │  ├─ Zone Sync             │          │  ├─ Zone Sync            │
 │  ├─ NSD (Authoritative)   │          │  ├─ NSD (Authoritative)  │
 │  ├─ Unbound (Recursive)   │          │  ├─ Unbound (Recursive)  │
-│  ├─ BIRD (BGP Control)    │          │  ├─ BIRD (BGP Control)   │
+│  ├─ FRR (BGP Control)    │          │  ├─ FRR (BGP Control)   │
 │  └─ DNSTap Observability  │          │  └─ DNSTap Observability │
 │           │               │          │           │              │
 │           ▼               │          │           ▼              │
@@ -95,7 +95,6 @@ User → REST API → Validation → Backend Storage
 2. **Plugin Interfaces** (`internal/agent/plugin/`)
    - `AuthoritativeServer`: Interface for authoritative DNS (NSD, Knot DNS)
    - `Resolver`: Interface for recursive DNS (Unbound)
-   - `RouteController`: Interface for BGP route control (BIRD, FRRouting)
    - Noop implementations for disabled components
    - Enables swapping DNS server implementations without changing agent core
 
@@ -111,11 +110,10 @@ User → REST API → Validation → Backend Storage
    - EDNS buffer size enforcement (1232 for ECMP safety)
    - Implements `Resolver` plugin interface via adapter
 
-5. **BIRD BGP Control** (`internal/agent/bird/`)
-   - Health-driven route announcement/withdrawal
+5. **FRR BGP Control** (`internal/agent/frr/` and `internal/agent/routing/`)
+   - Health-driven route announcement/withdrawal through FRR `network` statements
    - State machine with debounce (prevents flapping)
    - Graceful degradation (latency vs hard failure)
-   - Implements `RouteController` plugin interface via adapter
 
 6. **DNSTap Observability** (`internal/agent/dnstap/`)
    - Binary query logging via Unix socket
@@ -131,7 +129,7 @@ Controller → Zone Sync → File Manager → NSD/Unbound
                                             ↓
                               Health Engine → State Machine
                                             ↓
-                              Route Manager → BIRD
+                              Route Manager → FRR
                                             ↓
                               BGP Route Announcement
 ```
@@ -337,9 +335,9 @@ restore the original policy.
 
 **Independent Anycast prefixes**:
 
-With `bird.prefix_policies`, each prefix uses its own BIRD static protocol and
-failure/recovery thresholds. BGP sessions stay enabled. The agent starts by
-disabling these static protocols and requires a complete sync or verified checkpoint.
+With `routing.prefix_policies`, each prefix uses its own FRR `network`
+statement and failure/recovery thresholds. BGP sessions stay enabled. The agent
+starts by withdrawing these networks and requires a complete sync or verified checkpoint.
 After that, each required zone has its own offline limit, measured from its
 last successful check during a periodic sync, and its own RRSIG deadline.
 Missing zones, unverified failures and expired data affect only policies that
@@ -395,7 +393,7 @@ See [configuration and migration](operations.md#per-prefix-routing).
 **External Services**:
 - NSD (authoritative DNS)
 - Unbound (recursive DNS)
-- BIRD (BGP daemon)
+- FRR (BGP daemon)
 - Prometheus (metrics)
 - SQLite/PostgreSQL/MySQL/etcd/Git (storage)
 

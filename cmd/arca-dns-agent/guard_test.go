@@ -26,11 +26,11 @@ func TestRouteGuardUsesSharedLockBeforeConnecting(t *testing.T) {
 	guard := func() error {
 		cmd := newRouteGuardCommand()
 		cmd.SilenceErrors, cmd.SilenceUsage = true, true
-		cmd.SetArgs([]string{"--route-lock", path, "--socket", "absent", "static_dns"})
+		cmd.SetArgs([]string{"--route-lock", path, "--local-as", "65001", "--socket", "absent", "192.0.2.53/32"})
 		return cmd.Execute()
 	}
 	if err := guard(); err != nil {
-		t.Fatalf("guard contacted BIRD while agent held lock: %v", err)
+		t.Fatalf("guard contacted FRR while agent held lock: %v", err)
 	}
 	if _, err := acquireRouteLock(path, 0); !errors.Is(err, errRouteLockBusy) {
 		t.Fatalf("expected exclusive ownership: %v", err)

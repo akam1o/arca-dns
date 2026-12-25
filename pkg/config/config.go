@@ -62,8 +62,6 @@ type AgentConfig struct {
 	Unbound UnboundConfig `mapstructure:"unbound"`
 
 	Routing RoutingConfig `mapstructure:"routing"`
-	// Legacy BIRD configuration
-	BIRD BIRDConfig `mapstructure:"bird"`
 
 	// DNSTap configuration
 	DNSTap DNSTapConfig `mapstructure:"dnstap"`
@@ -543,70 +541,33 @@ func isValidStubZoneAddressLabel(label string) bool {
 	return true
 }
 
-// BIRDPrefixPolicy binds one externally configured static protocol to a set of zones.
-type BIRDPrefixPolicy struct {
+// PrefixPolicy binds one advertised prefix to a set of zones that must be
+// eligible before the route is announced.
+type PrefixPolicy struct {
 	Prefix        string   `mapstructure:"prefix"`
-	Protocol      string   `mapstructure:"protocol"`
 	RequiredZones []string `mapstructure:"required_zones"`
 }
 
 // RoutingConfig selects the routing backend. FRR owns only the listed network
 // statements in the default VRF, never the peer or persistent configuration.
 type RoutingConfig struct {
-	Backend        string                 `mapstructure:"backend"`
-	Enabled        bool                   `mapstructure:"enabled"`
-	LocalAS        uint32                 `mapstructure:"local_as"`
-	SocketPath     string                 `mapstructure:"socket_path"`
-	CommandTimeout time.Duration          `mapstructure:"command_timeout"`
-	PrefixPolicies []BIRDPrefixPolicy     `mapstructure:"prefix_policies"`
-	StateMachine   BIRDStateMachineConfig `mapstructure:"state_machine"`
+	Backend        string             `mapstructure:"backend"`
+	Enabled        bool               `mapstructure:"enabled"`
+	LocalAS        uint32             `mapstructure:"local_as"`
+	SocketPath     string             `mapstructure:"socket_path"`
+	CommandTimeout time.Duration      `mapstructure:"command_timeout"`
+	PrefixPolicies []PrefixPolicy     `mapstructure:"prefix_policies"`
+	StateMachine   StateMachineConfig `mapstructure:"state_machine"`
 }
 
-func (c *AgentConfig) RoutingEnabled() bool { return c.BIRD.Enabled || c.Routing.Enabled }
+func (c *AgentConfig) RoutingEnabled() bool { return c.Routing.Enabled }
 
-func (c *AgentConfig) PrefixPolicies() []BIRDPrefixPolicy {
-	if c.BIRD.Enabled {
-		return c.BIRD.PrefixPolicies
-	}
+func (c *AgentConfig) PrefixPolicies() []PrefixPolicy {
 	return c.Routing.PrefixPolicies
 }
 
-// BIRDConfig configures BIRD BGP integration.
-type BIRDConfig struct {
-	// Enabled enables BIRD integration
-	Enabled bool `mapstructure:"enabled"`
-
-	// SocketPath is the path to BIRD control socket
-	SocketPath string `mapstructure:"socket_path"`
-
-	// AnycastPrefixes is the list of anycast IP prefixes to announce
-	AnycastPrefixes []string           `mapstructure:"anycast_prefixes"`
-	PrefixPolicies  []BIRDPrefixPolicy `mapstructure:"prefix_policies"`
-
-	// Protocols is the list of BIRD protocols to control.
-	// When set, this is the preferred configuration surface for multi-neighbor setups.
-	Protocols []BIRDProtocolConfig `mapstructure:"protocols"`
-
-	// ProtocolName is the BIRD protocol name to control.
-	// Deprecated in favor of ProtocolNames for multi-neighbor setups, but still supported.
-	ProtocolName string `mapstructure:"protocol_name"`
-
-	// ProtocolNames is the list of BIRD protocol names to enable/disable together.
-	// If empty, ProtocolName is used.
-	ProtocolNames []string `mapstructure:"protocol_names"`
-
-	// CommandTimeout is the timeout for BIRD commands
-	CommandTimeout time.Duration `mapstructure:"command_timeout"`
-
-	// ConfigureOnStart generates a BIRD config snippet and runs "configure".
-	ConfigureOnStart BIRDConfigGenerationConfig `mapstructure:"config"`
-
-	// StateMachine configures how health signals are translated into route changes.
-	StateMachine BIRDStateMachineConfig `mapstructure:"state_machine"`
-}
-
-// BIRDStateMachineConfig configures the BIRD health-to-routing state machine.
-type BIRDStateMachineConfig struct {
+// StateMachineConfig configures the health-to-routing state machine.
+type StateMachineConfig struct {
 	// FailureThreshold is consecutive failures before withdrawing routes.
 	FailureThreshold int `mapstructure:"failure_threshold"`
 
@@ -615,57 +576,6 @@ type BIRDStateMachineConfig struct {
 
 	// MinStateDuration is minimum time between route changes (debounce).
 	MinStateDuration time.Duration `mapstructure:"min_state_duration"`
-}
-
-// BIRDConfigGenerationConfig configures generating a BIRD config file for anycast.
-// This is roughly comparable to ip-anycast-service's BGP config surface.
-type BIRDConfigGenerationConfig struct {
-	Enabled bool `mapstructure:"enabled"`
-
-	// Path is where the generated config will be written.
-	// Your main bird.conf should include this file.
-	Path string `mapstructure:"path"`
-
-	// RouterID is the BIRD router id (e.g. "10.0.0.5").
-	RouterID string `mapstructure:"router_id"`
-
-	// LocalAS is the local ASN for BGP sessions.
-	LocalAS uint32 `mapstructure:"local_as"`
-
-	// SourceIP is the source address for BGP sessions.
-	SourceIP string `mapstructure:"source_ip"`
-
-	// Neighbors is a legacy list of upstream neighbors (address + ASN).
-	// Prefer BIRDConfig.Protocols for a single, explicit config surface.
-	Neighbors []BIRDNeighborConfig `mapstructure:"neighbors"`
-
-	// BFD config (optional).
-	BFD BIRDBFDConfig `mapstructure:"bfd"`
-}
-
-type BIRDNeighborConfig struct {
-	Address string `mapstructure:"address"`
-	ASN     uint32 `mapstructure:"asn"`
-}
-
-type BIRDProtocolConfig struct {
-	// Name is the protocol name in bird.conf (e.g. "anycast_1").
-	Name string `mapstructure:"name"`
-
-	// Neighbor address for this BGP session.
-	NeighborAddress string `mapstructure:"neighbor_address"`
-
-	// Neighbor ASN for this BGP session.
-	NeighborASN uint32 `mapstructure:"neighbor_asn"`
-}
-
-type BIRDBFDConfig struct {
-	Enabled bool `mapstructure:"enabled"`
-
-	MinRx time.Duration `mapstructure:"min_rx"`
-	MinTx time.Duration `mapstructure:"min_tx"`
-
-	Multiplier int `mapstructure:"multiplier"`
 }
 
 // DNSTapConfig configures DNSTap logging.
@@ -976,18 +886,7 @@ func DefaultAgentConfig() *AgentConfig {
 		},
 		Routing: RoutingConfig{
 			Backend: "frr", SocketPath: "/run/frr/bgpd.vty", CommandTimeout: 5 * time.Second,
-			StateMachine: BIRDStateMachineConfig{FailureThreshold: 3, RecoveryThreshold: 3, MinStateDuration: 30 * time.Second},
-		},
-		BIRD: BIRDConfig{
-			Enabled:        false, // Disabled by default, must be configured
-			SocketPath:     "/var/run/bird/bird.ctl",
-			ProtocolName:   "anycast_dns",
-			CommandTimeout: 5 * time.Second,
-			StateMachine: BIRDStateMachineConfig{
-				FailureThreshold:  3,
-				RecoveryThreshold: 3,
-				MinStateDuration:  30 * time.Second,
-			},
+			StateMachine: StateMachineConfig{FailureThreshold: 3, RecoveryThreshold: 3, MinStateDuration: 30 * time.Second},
 		},
 		DNSTap: DNSTapConfig{
 			Enabled:    true,

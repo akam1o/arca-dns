@@ -2,7 +2,7 @@
 
 [英語版・インストールコマンド](README.md)
 
-Linux ホストで FRR または BIRD のプレフィックス別制御を使う場合、Agent が SIGKILL で
+Linux ホストで FRR のプレフィックス別制御を使う場合、Agent が SIGKILL で
 終了した際に残る広告をホスト側で撤回できます。`daemon --route-lock` が
 排他ロックを保持し、プロセス終了時にカーネルが解放します。ホストの systemd は
 前回の確認終了から 2 秒後に `guard-routes` を実行します。ロック中はデーモンに
@@ -19,11 +19,8 @@ Linux ホストで FRR または BIRD のプレフィックス別制御を使う
    ホストと Pod は同じローカルファイルを使います。稼働中は置換・削除を禁止し、
    ロックへのアクセスを信頼できるプロセスに限定します。
 3. `/etc/arca-route-guard.conf` に `ROUTE_ARGS="--backend frr --local-as 65001 192.0.2.53/32"`
-   の形式で実際の AS と全対象経路を指定します。BIRD の場合はロックのグループと
-   ユニットの `SupplementaryGroups` を `bird` に変更し、代わりに `PROTOCOLS` に `bird.prefix_policies` の
-   専用 Static 名をすべて空白区切りで指定します。例の `lab_dns` は試験用です。
-   すべて起動時無効とし、他用途と共用しないでください。標準ソケットは
-   `/run/bird/bird.ctl` です。監視側に Agent の認証情報は不要です。
+   の形式で実際の AS と全対象経路を指定します。ソケットを変える場合は `--socket` も
+   指定します。監視側に Agent の認証情報は不要です。
 4. systemd は `agent.conf` をドロップインとして適用します。Kubernetes は
    `kubectl apply -k ../kubernetes/agent-guarded` を使い、イメージと GID を調整し、
    Pod を 1 台ずつ入れ替えます。`lslocks` で Agent がロックを保持していることを
@@ -45,7 +42,7 @@ kubelet が停止を検出して Agent を終了・再起動します。ロッ�
 
 全プレフィックスについて正常性チェックの結果を処理し終えた時刻を記録します。
 DNS 異常、メンテナンス、オフライン配信中も処理が進めば監視は成功します。
-対向の受信経路、データの期限、DNS 応答、BIRD コマンドの成否は別途監視してください。
+対向の受信経路、データの期限、DNS 応答、FRR コマンドの成否は別途監視してください。
 
 - **systemd:** `watchdog.conf` を `guard.conf` と同じ
   `/etc/systemd/system/arca-dns-agent.service.d/` に置き、`systemctl daemon-reload`
@@ -64,7 +61,7 @@ DNS 異常、メンテナンス、オフライン配信中も処理が進めば�
   通常の Pod 削除時の猶予は維持します。9090 番ポートは専用にし、オフライン中に
   503 を返す `/ready` は生存判定に使用しません。
 
-ホスト、監視プロセス、BIRD ソケットの障害や、強制終了できないプロセスには
+ホスト、監視プロセス、FRR ソケットの障害や、強制終了できないプロセスには
 外部からの隔離が必要です。監視だけを解除するには `watchdog.conf` を削除して
 再読み込み・再起動するか、`agent-guarded` を再適用して Pod を交換します。
 

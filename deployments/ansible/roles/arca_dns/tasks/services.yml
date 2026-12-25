@@ -81,30 +81,3 @@
         enabled: true
         state: "{{ 'restarted' if arca_nsd_copy.changed else 'started' }}"
       register: arca_nsd_unit
-
-- name: Prepare BIRD with operator-supplied routing policy
-  when: arca_bird_config | length > 0
-  block:
-    - name: Check and install the BIRD configuration
-      ansible.builtin.copy:
-        src: "{{ arca_bird_config if not arca_bfd_interface else omit }}"
-        content: >-
-          {{ lookup('ansible.builtin.file', arca_bird_config, rstrip=false) |
-             arca_with_bfd(arca_bfd_interface, arca_bfd_interval_ms, arca_bfd_multiplier)
-             if arca_bfd_interface else omit }}
-        remote_src: "{{ arca_config_remote }}"
-        dest: "{{ arca_bird_destination }}"
-        owner: root
-        group: bird
-        mode: "0640"
-        validate: /usr/sbin/bird -p -c %s
-      register: arca_bird_copy
-      no_log: true
-      diff: false
-
-    - name: Activate BIRD
-      ansible.builtin.systemd_service:
-        name: bird
-        enabled: true
-        state: "{{ 'restarted' if arca_bird_copy.changed else 'started' }}"
-      register: arca_bird_unit

@@ -3,10 +3,12 @@
 [English](production-readiness.md) | 日本語
 
 この文書は v1.0.0 の準備チェックをまとめたものです。対応プラットフォーム、
-FRR の障害検証、BIRD から FRR への移行・切り戻し手順、物理ホストでの推奨受入項目を
+FRR の障害検証、1.0 以前の BIRD から FRR への移行・切り戻し手順、物理ホストでの推奨受入項目を
 扱います。物理ホストの検証は運用者の受入作業であり、arca-dns のリリース条件では
-ありません。BIRD は移行完了までの非推奨レガシー backend としてのみ残しており、
-新規構成の経路制御は FRR を既定とします。
+ありません。BIRD は v1.0.0 で廃止され、経路制御 backend は FRR のみです。下記の移行・切り戻し手順は
+0.12.x 以前から更新する運用者のために残しています。v1.0.0 へ更新する前に各サイトを
+FRR へ移行してください。v1.0.0 の agent は旧 `bird` 設定ブロックを拒否し、
+`routing.backend: frr` を要求します。
 
 ## 対応マトリクス
 
@@ -16,7 +18,7 @@ FRR の障害検証、BIRD から FRR への移行・切り戻し手順、物理
 | AlmaLinux 10.3 x86_64（SELinux enforcing） | RPM + systemd | FRR 10.6.1 | 対応 | 0.12.0 へのパッケージ更新、Ansible 再実行で変更なし、`bgpd`/`bfdd`/`zebra` 個別 SIGKILL 復旧、破損チェックポイント拒否と再同期 |
 | Debian 13 | K3s Agent Pod + ホスト NSD/FRR | FRR 10.3 | ホスト連携マウント付きで対応 | Pod 交換なしのホスト `bgpd` 再起動、FRR 停止・復旧アラート（[v0.10 ラボ](../deployments/lab/README.md#v0100-routing-reliability-and-observability-lab)参照） |
 | Agent コンテナ / Docker Compose | コンテナ | 既定は同期専用。ホスト経路制御はホスト binary/socket のマウント時のみ | 同期専用は対応。ホスト経路制御は追加連携が必要 | image に FRR は含まれない |
-| Debian 13 / AlmaLinux 10.3 | DEB/RPM + systemd | BIRD 2.17.6 / 3.4.1 | 非推奨レガシー | 両サイトで BIRD→FRR 移行と切り戻しを検証。移行期間後に BIRD を廃止 |
+| Debian 13 / AlmaLinux 10.3（1.0 以前） | DEB/RPM + systemd | BIRD 2.17.6 / 3.4.1 | v1.0.0 で廃止 | 更新前に FRR へ移行。両サイトで BIRD→FRR 移行と切り戻しを検証 |
 | 物理ホスト | DEB/RPM + systemd | FRR | 対応（運用者受入） | 下記チェックリストを推奨。ハードウェア・NIC・ドライバ検証は運用者の責任 |
 
 表以外の OS バージョン、コンテナ内での経路制御、対応外プラットフォームの BIRD は
@@ -45,11 +47,12 @@ agent の `/status`、FRR メトリクス、ローカル NSD を確認しまし�
 IPv4・IPv6 経路を撤回し、復旧後に両経路と BFD が戻りました。Kubernetes 導入方式は
 上記の K3s ホスト FRR 検証で確認しています。
 
-## BIRD から FRR への移行
+## 1.0 以前の BIRD 移行と切り戻し
 
-もう一方のサイトが DNS 応答と anycast 広告を継続している間に、1 サイトずつ移行します。
-receiver の export filter と peer 設定を確認し、同じサイトから BIRD と FRR が同時に
-同じプレフィックスを広告しないでください。
+0.12.x 以前の構成では、もう一方のサイトが DNS 応答と anycast 広告を継続している間に
+1 サイトずつ移行します。receiver の export filter と peer 設定を確認し、同じサイトから
+BIRD と FRR が同時に同じプレフィックスを広告しないでください。agent を v1.0.0 へ
+更新する前に移行を完了してください。
 
 ### 準備
 
@@ -108,10 +111,11 @@ receiver の export filter と peer 設定を確認し、同じサイトから B
    あることを確認します。receiver に対象サイトの IPv4/IPv6 経路と BFD up があり、
    UDP/TCP の DNS 問い合わせが成功することを確認してから次のサイトへ進みます。
 
-### BIRD への切り戻し
+### BIRD への切り戻し（1.0 以前のパッケージのみ）
 
 receiver が経路を復旧しない、または検証に失敗した場合は、次のサイトへ進む前に
-同じサイトを切り戻します。
+同じサイトを切り戻します。v1.0.0 へ更新後は、切り戻しに必要なパッケージの
+バックアップを保持するか、BIRD を削除する前に移行を完了してください。
 
 1. agent を停止し、FRR を停止・無効化し、保存した BIRD 設定と BIRD 用 agent YAML を
    戻して BIRD と agent を起動します。

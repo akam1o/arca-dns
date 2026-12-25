@@ -1,4 +1,4 @@
-"""Expand explicit opt-in markers without evaluating the BIRD file as Jinja."""
+"""Expand explicit opt-in FRR BFD markers."""
 
 import ipaddress
 import re
@@ -28,20 +28,6 @@ def arca_frr_with_bfd(config, interval, multiplier):
     return config
 
 
-def arca_with_bfd(config, interface, interval, multiplier):
-    validate(interval, multiplier)
-    if not re.fullmatch(r"[a-zA-Z0-9_.-]{1,15}", interface):
-        raise ValueError("expected one literal BFD interface")
-    config, declarations = re.subn(
-        r"(?m)^[ \t]*# ARCA_BFD_PROTOCOL[ \t]*$",
-        f'protocol bfd arca_bfd {{ interface "{interface}" {{ '
-        f'interval {interval} ms; multiplier {multiplier}; }}; }}', config)
-    config, peers = re.subn(r"(?m)^[ \t]*# ARCA_BFD_PEER[ \t]*$", "  bfd on;", config)
-    if declarations != 1 or not peers:
-        raise ValueError("require one ARCA_BFD_PROTOCOL and at least one ARCA_BFD_PEER")
-    return config
-
-
 class FilterModule:
     def filters(self):
-        return {"arca_with_bfd": arca_with_bfd, "arca_frr_with_bfd": arca_frr_with_bfd}
+        return {"arca_frr_with_bfd": arca_frr_with_bfd}

@@ -155,11 +155,8 @@ func LoadAgentConfig(path string) (*AgentConfig, error) {
 	if err := v.Unmarshal(cfg); err != nil {
 		return nil, fmt.Errorf("unmarshal agent config: %w", err)
 	}
-	if cfg.BIRD.Enabled {
-		if v.IsSet("routing.backend") && cfg.Routing.Backend != "bird" {
-			return nil, fmt.Errorf("bird.enabled conflicts with routing.backend")
-		}
-		cfg.Routing.Backend = "bird"
+	if v.IsSet("bird") || v.IsSet("bird.enabled") {
+		return nil, fmt.Errorf("BIRD support was removed in v1.0.0; migrate to routing.backend=frr (see docs/production-readiness.md)")
 	}
 	// Validate configuration
 	if err := ValidateAgentConfig(cfg); err != nil {
@@ -937,7 +934,7 @@ func ValidateAgentConfig(cfg *AgentConfig) error {
 	}
 	if cfg.Controller.MaintenanceDir != "" {
 		if !cfg.RoutingEnabled() || cfg.Controller.NodeID == "" {
-			return fmt.Errorf("controller.maintenance_dir requires routing.enabled or bird.enabled and controller.node_id")
+			return fmt.Errorf("controller.maintenance_dir requires routing.enabled and controller.node_id")
 		}
 		if err := validateAbsoluteLocalPath("controller.maintenance_dir", cfg.Controller.MaintenanceDir); err != nil {
 			return err
@@ -960,9 +957,6 @@ func ValidateAgentConfig(cfg *AgentConfig) error {
 		return err
 	}
 	if err := validateAgentUnboundConfig(&cfg.Unbound); err != nil {
-		return err
-	}
-	if err := validateAgentBIRDConfig(&cfg.BIRD); err != nil {
 		return err
 	}
 	if cfg.RoutingEnabled() && len(cfg.PrefixPolicies()) > 0 && cfg.Sync.MaxOfflineDuration <= 0 {
@@ -1088,24 +1082,17 @@ func validateAgentUnboundConfig(cfg *UnboundConfig) error {
 
 func validateRouting(cfg *AgentConfig) error {
 	r := &cfg.Routing
-	switch r.Backend {
-	case "bird":
-		if r.Enabled {
-			if len(r.PrefixPolicies) != 0 || r.LocalAS != 0 {
-				return fmt.Errorf("use bird.* settings for routing.backend=bird")
-			}
-			cfg.BIRD.Enabled = true
-		}
-		return nil
-	case "frr":
-	default:
-		return fmt.Errorf("routing.backend must be frr or bird")
+	if r.Backend == "" {
+		r.Backend = "frr"
+	}
+	if r.Backend != "frr" {
+		return fmt.Errorf("routing.backend must be frr (BIRD support was removed in v1.0.0)")
 	}
 	if !r.Enabled {
 		return nil
 	}
-	if cfg.BIRD.Enabled || r.LocalAS == 0 || len(r.PrefixPolicies) == 0 {
-		return fmt.Errorf("FRR requires routing.local_as, routing.prefix_policies and disabled BIRD")
+	if r.LocalAS == 0 || len(r.PrefixPolicies) == 0 {
+		return fmt.Errorf("FRR requires routing.local_as and routing.prefix_policies")
 	}
 	if err := validateAbsoluteLocalPath("routing.socket_path", r.SocketPath); err != nil {
 		return err
@@ -1119,52 +1106,8 @@ func validateRouting(cfg *AgentConfig) error {
 	return validatePolicies(r.PrefixPolicies, "routing")
 }
 
-func validateAgentBIRDConfig(cfg *BIRDConfig) error {
-	if !cfg.Enabled {
-		return nil
-	}
-	if err := validateAbsoluteLocalPath("bird.socket_path", cfg.SocketPath); err != nil {
-		return fmt.Errorf("%w when BIRD is enabled", err)
-	}
-	if len(cfg.PrefixPolicies) > 0 {
-		if err := validatePrefixPolicies(cfg); err != nil {
-			return err
-		}
-	} else if len(cfg.Protocols) == 0 && cfg.ProtocolName == "" && len(cfg.ProtocolNames) == 0 {
-		return fmt.Errorf("invalid bird.protocols: empty when BIRD is enabled (or set bird.protocol_names/protocol_name)")
-	}
-	if err := validateBIRDProtocolIdentifiers(cfg); err != nil {
-		return err
-	}
-	if cfg.CommandTimeout <= 0 {
-		return fmt.Errorf("invalid bird.command_timeout: must be positive when BIRD is enabled")
-	}
-	if cfg.StateMachine.FailureThreshold < 1 {
-		return fmt.Errorf("invalid bird.state_machine.failure_threshold: must be >= 1")
-	}
-	if cfg.StateMachine.RecoveryThreshold < 1 {
-		return fmt.Errorf("invalid bird.state_machine.recovery_threshold: must be >= 1")
-	}
-	if cfg.StateMachine.MinStateDuration < 0 {
-		return fmt.Errorf("invalid bird.state_machine.min_state_duration: must be >= 0")
-	}
-	if cfg.ConfigureOnStart.Enabled {
-		return validateAgentBIRDStartupConfig(cfg)
-	}
-	return nil
-}
-
-func validatePrefixPolicies(cfg *BIRDConfig) error {
-	if cfg.ConfigureOnStart.Enabled || len(cfg.Protocols)+len(cfg.ProtocolNames)+len(cfg.AnycastPrefixes) > 0 ||
-		(cfg.ProtocolName != "" && cfg.ProtocolName != "anycast_dns") {
-		return fmt.Errorf("bird.prefix_policies requires externally configured static protocols without global routing settings")
-	}
-	return validatePolicies(cfg.PrefixPolicies, "bird")
-}
-
-func validatePolicies(policies []BIRDPrefixPolicy, section string) error {
+func validatePolicies(policies []PrefixPolicy, section string) error {
 	prefixes := make(map[netip.Prefix]bool)
-	protocols := make(map[string]bool)
 	for i, policy := range policies {
 		field := fmt.Sprintf("%s.prefix_policies[%d]", section, i)
 		prefix, err := netip.ParsePrefix(policy.Prefix)
@@ -1172,16 +1115,8 @@ func validatePolicies(policies []BIRDPrefixPolicy, section string) error {
 			return fmt.Errorf("invalid or duplicate %s.prefix: %q", field, policy.Prefix)
 		}
 		prefixes[prefix] = true
-		if section == "bird" {
-			if err := validateBIRDIdentifier(field+".protocol", policy.Protocol); err != nil {
-				return err
-			}
-			if protocols[policy.Protocol] {
-				return fmt.Errorf("%s requires a dedicated protocol", field)
-			}
-			protocols[policy.Protocol] = true
-		} else if policy.Protocol != "" || prefix.String() != policy.Prefix {
-			return fmt.Errorf("%s requires a canonical FRR prefix without protocol", field)
+		if prefix.String() != policy.Prefix {
+			return fmt.Errorf("%s requires a canonical FRR prefix", field)
 		}
 		if len(policy.RequiredZones) == 0 {
 			return fmt.Errorf("%s requires non-empty required_zones", field)
@@ -1195,49 +1130,6 @@ func validatePolicies(policies []BIRDPrefixPolicy, section string) error {
 			seen[zone] = true
 			policy.RequiredZones[j] = zone
 		}
-	}
-	return nil
-}
-
-func validateAgentBIRDStartupConfig(cfg *BIRDConfig) error {
-	if err := validateAbsoluteLocalPath("bird.config.path", cfg.ConfigureOnStart.Path); err != nil {
-		return fmt.Errorf("%w when bird.config.enabled is true", err)
-	}
-	if err := validateBIRDIPAddress("bird.config.router_id", cfg.ConfigureOnStart.RouterID); err != nil {
-		return fmt.Errorf("%w when bird.config.enabled is true", err)
-	}
-	if cfg.ConfigureOnStart.LocalAS == 0 {
-		return fmt.Errorf("invalid bird.config.local_as: must be > 0 when bird.config.enabled is true")
-	}
-	if err := validateBIRDIPAddress("bird.config.source_ip", cfg.ConfigureOnStart.SourceIP); err != nil {
-		return fmt.Errorf("%w when bird.config.enabled is true", err)
-	}
-	if err := validateBIRDAnycastPrefixes(cfg.AnycastPrefixes); err != nil {
-		return fmt.Errorf("%w when bird.config.enabled is true", err)
-	}
-	if len(cfg.Protocols) == 0 && len(cfg.ConfigureOnStart.Neighbors) == 0 {
-		return fmt.Errorf("invalid bird.protocols: must be non-empty when bird.config.enabled is true (or set bird.config.neighbors for legacy config)")
-	}
-	for i, p := range cfg.Protocols {
-		if err := validateBIRDIPAddress(fmt.Sprintf("bird.protocols[%d].neighbor_address", i), p.NeighborAddress); err != nil {
-			return err
-		}
-		if p.NeighborASN == 0 {
-			return fmt.Errorf("invalid bird.protocols[%d].neighbor_asn: must be > 0", i)
-		}
-	}
-	if len(cfg.Protocols) == 0 {
-		for i, neighbor := range cfg.ConfigureOnStart.Neighbors {
-			if err := validateBIRDIPAddress(fmt.Sprintf("bird.config.neighbors[%d].address", i), neighbor.Address); err != nil {
-				return err
-			}
-			if neighbor.ASN == 0 {
-				return fmt.Errorf("invalid bird.config.neighbors[%d].asn: must be > 0", i)
-			}
-		}
-	}
-	if cfg.ConfigureOnStart.BFD.Enabled && cfg.ConfigureOnStart.BFD.Multiplier < 1 {
-		return fmt.Errorf("invalid bird.config.bfd.multiplier: must be >= 1")
 	}
 	return nil
 }
@@ -1311,7 +1203,7 @@ func validateAgentDNSTapConfig(cfg *DNSTapConfig) error {
 	return nil
 }
 
-func validateAgentHealthConfig(cfg *HealthConfig, nsdEnabled bool, unboundEnabled bool, birdEnabled bool) error {
+func validateAgentHealthConfig(cfg *HealthConfig, nsdEnabled bool, unboundEnabled bool, routingEnabled bool) error {
 	if cfg.CheckInterval <= 0 {
 		return fmt.Errorf("invalid health.check_interval: must be positive")
 	}
@@ -1337,7 +1229,7 @@ func validateAgentHealthConfig(cfg *HealthConfig, nsdEnabled bool, unboundEnable
 			return err
 		}
 	}
-	if !birdEnabled {
+	if !routingEnabled {
 		return nil
 	}
 	if !nsdEnabled && !unboundEnabled {
@@ -1395,88 +1287,6 @@ func validateHealthServerAddress(field string, address string) error {
 		return fmt.Errorf("invalid %s: port must be between 1 and 65535", field)
 	}
 	return nil
-}
-
-func validateBIRDProtocolIdentifiers(cfg *BIRDConfig) error {
-	if len(cfg.Protocols) > 0 {
-		for i, protocol := range cfg.Protocols {
-			if err := validateBIRDIdentifier(fmt.Sprintf("bird.protocols[%d].name", i), protocol.Name); err != nil {
-				return err
-			}
-		}
-		return nil
-	}
-
-	if len(cfg.ProtocolNames) > 0 {
-		for i, name := range cfg.ProtocolNames {
-			if err := validateBIRDIdentifier(fmt.Sprintf("bird.protocol_names[%d]", i), name); err != nil {
-				return err
-			}
-		}
-		return nil
-	}
-
-	if cfg.ProtocolName != "" {
-		return validateBIRDIdentifier("bird.protocol_name", cfg.ProtocolName)
-	}
-	return nil
-}
-
-func validateBIRDIdentifier(field string, name string) error {
-	if name == "" {
-		return fmt.Errorf("invalid %s: empty", field)
-	}
-	for i, r := range name {
-		if i == 0 {
-			if isBIRDIdentifierFirstChar(r) {
-				continue
-			}
-			return fmt.Errorf("invalid %s: %q must start with a letter or underscore", field, name)
-		}
-		if !isBIRDIdentifierChar(r) {
-			return fmt.Errorf("invalid %s: %q must contain only letters, digits, and underscores", field, name)
-		}
-	}
-	return nil
-}
-
-func validateBIRDIPAddress(field string, value string) error {
-	trimmed := strings.TrimSpace(value)
-	if trimmed == "" {
-		return fmt.Errorf("invalid %s: empty", field)
-	}
-	if trimmed != value {
-		return fmt.Errorf("invalid %s: must not contain surrounding whitespace", field)
-	}
-	if net.ParseIP(value) == nil {
-		return fmt.Errorf("invalid %s: must be an IP address", field)
-	}
-	return nil
-}
-
-func validateBIRDAnycastPrefixes(prefixes []string) error {
-	for i, raw := range prefixes {
-		value := strings.TrimSpace(raw)
-		if value == "" {
-			continue
-		}
-		prefix, err := netip.ParsePrefix(value)
-		if err != nil {
-			return fmt.Errorf("invalid bird.anycast_prefixes[%d]: %w", i, err)
-		}
-		if !prefix.Addr().Is4() && !prefix.Addr().Is6() {
-			return fmt.Errorf("invalid bird.anycast_prefixes[%d]: unsupported IP family", i)
-		}
-	}
-	return nil
-}
-
-func isBIRDIdentifierFirstChar(r rune) bool {
-	return r == '_' || r >= 'A' && r <= 'Z' || r >= 'a' && r <= 'z'
-}
-
-func isBIRDIdentifierChar(r rune) bool {
-	return isBIRDIdentifierFirstChar(r) || r >= '0' && r <= '9'
 }
 
 func validateLoggingConfig(cfg *LoggingConfig) error {

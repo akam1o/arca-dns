@@ -1,4 +1,4 @@
-package bird
+package routing
 
 import (
 	"context"
@@ -8,7 +8,7 @@ import (
 	"go.uber.org/zap"
 )
 
-// RouteControl is shared by the FRR network and BIRD protocol drivers.
+// RouteControl is implemented by the FRR network driver.
 type RouteControl interface {
 	AnnounceRoutesChanged(context.Context) (bool, error)
 	WithdrawRoutesChanged(context.Context) (bool, error)

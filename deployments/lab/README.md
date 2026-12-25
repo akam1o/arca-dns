@@ -639,3 +639,16 @@ NSD still answered `192.0.2.80`. Restarting the controller resynchronized the
 agent, restored both receiver paths, returned `/ready` 200 and wrote a new
 valid checkpoint. Physical-host hardware acceptance is left to the operator;
 the production-readiness guide provides a recommended checklist.
+
+### BIRD removal candidate check
+
+After removing the BIRD backend in the v1.0.0 branch, we built a
+`0.12.1-next` snapshot and upgraded the two FRR lab agents (Debian 13 and
+AlmaLinux 10.3) to it. Both stayed on FRR with IPv4/IPv6 prefixes, BFD and
+local DNS healthy; `/status` no longer exposes `bird_config` and `/metrics`
+contains no `arca_dns_agent_bird_config_*` series. Passing each agent's saved
+legacy BIRD YAML to `arca-dns-agent check-config` failed with
+`BIRD support was removed in v1.0.0; migrate to routing.backend=frr`, confirming
+the upgrade guard rejects unmigrated configurations. Replaying the Ansible
+playbook with the same candidate packages and FRR management reported
+`changed=0` on both hosts.

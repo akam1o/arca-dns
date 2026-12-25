@@ -7,7 +7,7 @@ import (
 	"os"
 	"time"
 
-	"github.com/akam1o/arca-dns/internal/agent/bird"
+	"github.com/akam1o/arca-dns/internal/agent/routing"
 	"github.com/coreos/go-systemd/v22/daemon"
 	"github.com/gin-gonic/gin"
 	"go.uber.org/zap"
@@ -24,7 +24,7 @@ func routeLiveness(lastCycle func() time.Time, checkInterval time.Duration) gin.
 	}
 }
 
-func startRouteWatchdog(ctx context.Context, loop *bird.PrefixLoop, checkInterval time.Duration, logger *zap.Logger) error {
+func startRouteWatchdog(ctx context.Context, loop *routing.PrefixLoop, checkInterval time.Duration, logger *zap.Logger) error {
 	timeout, err := daemon.SdWatchdogEnabled(false)
 	if err != nil {
 		return fmt.Errorf("systemd watchdog: %w", err)

@@ -1,8 +1,8 @@
 package main
 
 import (
-	"github.com/akam1o/arca-dns/internal/agent/bird"
 	"github.com/akam1o/arca-dns/internal/agent/health"
+	"github.com/akam1o/arca-dns/internal/agent/routing"
 	zonesync "github.com/akam1o/arca-dns/internal/agent/sync"
 	"github.com/akam1o/arca-dns/pkg/model"
 )
@@ -23,7 +23,7 @@ func nodeReport(s *zonesync.Syncer, status *health.HealthStatus, routes routeSta
 		announced := routes.IsAnnounced()
 		r.Announced = &announced
 	}
-	if prefixes, ok := routes.(*bird.PrefixLoop); ok {
+	if prefixes, ok := routes.(*routing.PrefixLoop); ok {
 		if p := prefixes.Announcements(); len(p) <= model.MaxReportEntries {
 			r.Prefixes = p
 		}

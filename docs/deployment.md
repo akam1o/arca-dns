@@ -7,7 +7,7 @@ English | [日本語](deployment.ja.md)
 arca-dns is deployed as a split control plane and data plane.
 
 - **Controller** (`arca-dns-controller`): REST API, zone management, DNSSEC signing, and signed zone distribution
-- **Agent** (`arca-dns-agent`): syncs signed zones and controls NSD/Unbound/BIRD on edge nodes
+- **Agent** (`arca-dns-agent`): syncs signed zones and controls NSD/Unbound/FRR on edge nodes
 
 Recommended production topology:
 
@@ -23,12 +23,12 @@ package upgrades, validated host configuration and per-agent readiness checks.
 
 | Option | Best for | Notes |
 | --- | --- | --- |
-| DEB/RPM + systemd | agents, production VMs/bare metal | Best fit when the agent controls host NSD/Unbound/BIRD |
+| DEB/RPM + systemd | agents, production VMs/bare metal | Best fit when the agent controls host NSD/Unbound/FRR |
 | Controller container | lightweight controller deployment | Images are distroless nonroot; make `/var/lib/arca-dns` writable |
 | Docker Compose | local or single-host validation | `deployments/compose/controller-mysql/` runs controller + MySQL |
 | Kubernetes | controller cluster deployment | Agents usually still run outside the cluster on edge nodes |
 
-The agent container image contains only `arca-dns-agent` and defaults to sync-only mode: NSD/Unbound/BIRD/DNSTap integrations are disabled, zones are written under `/var/lib/arca-dns/zones`, and the status listener binds to `0.0.0.0:9090`. If you enable host integrations in a container, mount the matching host binaries, sockets, configs, and writable data paths. For production edge nodes, DEB/RPM + systemd is usually the better fit.
+The agent container image contains only `arca-dns-agent` and defaults to sync-only mode: NSD/Unbound/FRR/DNSTap integrations are disabled, zones are written under `/var/lib/arca-dns/zones`, and the status listener binds to `0.0.0.0:9090`. If you enable host integrations in a container, mount the matching host binaries, sockets, configs, and writable data paths. For production edge nodes, DEB/RPM + systemd is usually the better fit.
 
 ## Common Prerequisites
 
@@ -42,16 +42,15 @@ The agent container image contains only `arca-dns-agent` and defaults to sync-on
 
 ### Agent
 
-- Install NSD, Unbound, and FRR on each edge node (FRR is the default routing
-  backend; BIRD 2.x/3.x is a deprecated legacy option during migration)
-  - Debian/Ubuntu: FRR package `frr`; legacy BIRD package `bird2`
-  - EL/RHEL: FRR package `frr` (EPEL where needed); legacy BIRD package `bird`
+- Install NSD, Unbound, and FRR on each edge node
+  - Debian/Ubuntu: FRR package `frr`
+  - EL/RHEL: FRR package `frr` (EPEL where needed)
 - Ensure `nsd.zone_directory` is writable by the agent
 - Include the agent-managed NSD zone file from `nsd.conf`:
   `include: "/etc/nsd/arca-dns-zones.conf"`
-- Ensure the agent can run NSD/Unbound/FRR (or legacy BIRD) control and reload commands
+- Ensure the agent can run NSD/Unbound/FRR control and reload commands
 - See [production readiness and routing migration](production-readiness.md) for
-  the supported platform matrix and BIRD-to-FRR migration/rollback steps
+  the supported platform matrix and pre-1.0 BIRD migration/rollback steps
 - Expose DNS 53/TCP+UDP from the edge node
 - Prepare BGP neighbor reachability, local ASN, neighbor ASN, and source IP
 
@@ -276,8 +275,6 @@ sudo apt-get install frr nsd unbound arca-dns
 # EL/RHEL family
 sudo dnf install frr nsd unbound arca-dns
 
-# Legacy BIRD deployments only (deprecated; migrate to FRR):
-# Debian/Ubuntu: bird2; EL/RHEL: bird
 ```
 
 The package installs:
@@ -309,7 +306,7 @@ Minimum production checks:
 - if DNSSEC is enabled, configure `/etc/arca-dns/master.key` or `ARCA_DNS_DNSSEC_MASTER_KEY_B64`
 - verify `storage.artifact_directory` and `dnssec.key_directory` are writable by the service
 
-The packaged controller runs as the `arca-dns` service user. The agent keeps root for NSD/Unbound/BIRD control, but its systemd unit is sandboxed and only the configured DNS, BIRD, state, log, and runtime paths are writable. If you customize those paths, add matching permissions or a systemd drop-in.
+The packaged controller runs as the `arca-dns` service user. The agent keeps root for NSD/Unbound/FRR control, but its systemd unit is sandboxed and only the configured DNS, FRR, state, log, and runtime paths are writable. If you customize those paths, add matching permissions or a systemd drop-in.
 
 ### 3. Configure the Agent
 
@@ -322,9 +319,8 @@ Set at least:
 - `controller.allow_plaintext_api_key`: set `true` only when intentionally using a trusted non-loopback HTTP transport with an API key
 - `nsd.enabled`, `nsd.zone_directory`, `nsd.control_path`
 - `unbound.enabled`, `unbound.control_path`
-- `routing.backend` (`frr` default; legacy `bird`), `routing.enabled`,
-  `routing.local_as`, `routing.socket_path`, `routing.prefix_policies`
-  (legacy `bird.enabled`, `bird.protocols`, `bird.socket_path`)
+- `routing.backend` (`frr`), `routing.enabled`, `routing.local_as`,
+  `routing.socket_path`, `routing.prefix_policies`
 - `health.nsd_server`, `health.unbound_server`, `health.test_zone`, `health.test_record`
 
 When `health.test_record` is relative, set `health.test_zone` to the served
@@ -338,10 +334,10 @@ If DNSTap is enabled, keep `dnstap.socket_mode` at `0660` and either set
 primary group. The packaged agent runs with primary group `arca-dns`, so adding
 the DNS daemon user to `arca-dns` is the default packaged layout.
 
-FRR is the default routing backend. Keep the peer, export filters and BFD
-profile in `/etc/frr/frr.conf`; leave managed `network` statements absent at
-boot. See the [agent example](../configs/agent.example.yaml) and the
-[migration guide](production-readiness.md#bird-to-frr-migration).
+FRR is the routing backend. Keep the peer, export filters and BFD profile in
+`/etc/frr/frr.conf`; leave managed `network` statements absent at boot. See the
+[agent example](../configs/agent.example.yaml) and the
+[pre-1.0 migration guide](production-readiness.md#pre-10-bird-migration-and-rollback).
 
 ```yaml
 routing:
@@ -357,33 +353,6 @@ routing:
     failure_threshold: 3
     recovery_threshold: 3
     min_state_duration: 30s
-```
-
-Legacy BIRD: if the agent generates BIRD config, include the generated file from the main `bird.conf`:
-
-```bird
-include "/etc/bird/arca-dns-anycast.conf";
-```
-
-Agent BIRD example:
-
-```yaml
-bird:
-  enabled: true
-  socket_path: "/var/run/bird/bird.ctl"
-  protocols:
-    - name: "anycast_1"
-      neighbor_address: "10.0.0.1"
-      neighbor_asn: 64512
-  anycast_prefixes:
-    - "192.0.2.53/32"
-    - "2001:db8::53/128"
-  config:
-    enabled: true
-    path: "/etc/bird/arca-dns-anycast.conf"
-    router_id: "10.0.0.5"
-    local_as: 65001
-    source_ip: "10.0.0.5"
 ```
 
 ### 4. Start Services
@@ -446,7 +415,7 @@ curl http://localhost:8080/ready
 curl -H "X-API-Key: $ARCA_DNS_API_KEY" http://localhost:8080/api/v1/zones
 ```
 
-Agents normally run on edge node operating systems, where they can control NSD/Unbound/BIRD. Point `controller.url` at the Compose host.
+Agents normally run on edge node operating systems, where they can control NSD/Unbound/FRR. Point `controller.url` at the Compose host.
 
 ## Kubernetes
 
@@ -589,13 +558,6 @@ vtysh -c "show bgp ipv4 unicast"
 vtysh -c "show bfd peers"
 ```
 
-Legacy BIRD:
-
-```bash
-birdc show protocols
-birdc show route
-```
-
 ## Rollout and Backup
 
 - Back up the backend before changing controller storage
@@ -612,9 +574,9 @@ birdc show route
 | controller fails on master key | DNSSEC enabled but no master key | set `ARCA_DNS_DNSSEC_MASTER_KEY_B64` or `/etc/arca-dns/master.key` |
 | MySQL/PostgreSQL reports missing tables | SQL schema was not applied | apply the backend schema under `migrations/<backend>/`, including required `*.up.sql` files in numeric order |
 | container cannot write `/var/lib/arca-dns` | distroless nonroot UID cannot write the volume | make the volume writable by UID/GID `65532`; Kubernetes base already sets `fsGroup: 65532` |
-| agent container cannot reload NSD/Unbound/BIRD | image does not include host DNS/BGP control tools | mount the required host binaries/sockets/configs or disable those integrations |
+| agent container cannot reload NSD/Unbound/FRR | image does not include host DNS/BGP control tools | mount the required host binaries/sockets/configs or disable those integrations |
 | agent `/ready` returns 503 | first sync has not completed or sync is stale | check controller URL/API key, zone list, and agent logs |
-| BGP is not announced | health check failure, FRR VTY socket permission, missing peer/export policy, or legacy BIRD socket/protocol mismatch | check `curl :9090/status`, `vtysh -c "show bgp summary"` / `birdc show protocols`, and agent logs |
+| BGP is not announced | health check failure, FRR VTY socket permission, missing peer/export policy, | check `curl :9090/status`, `vtysh -c "show bgp summary"`, and agent logs |
 
 ## Next Steps
 

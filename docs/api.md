@@ -153,7 +153,7 @@ paths even on a shared host.
 1. On the controller, run `install -d -m 0700 -o arca-dns -g arca-dns /var/lib/arca-dns/maintenance`,
    set `api.maintenance_dir` to that directory and restart the controller.
 2. Initialize each node with `enabled:false` using the request below. On each
-   BIRD-enabled agent run `install -d -m 0700 /var/lib/arca-agent-maintenance`,
+   routing-enabled agent run `install -d -m 0700 /var/lib/arca-agent-maintenance`,
    set `controller.maintenance_dir` to this path and restart one agent at a time.
    A missing local policy blocks advertisements until the first valid instruction.
    Invalid local files fail startup after withdrawal. Check recovery before

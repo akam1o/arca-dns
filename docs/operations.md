@@ -120,41 +120,35 @@ or invalid zone, retired verification key, increased offline limit or expired
 checkpoint requires online reconciliation. Updates invalidate the checkpoint
 before file replacement or deletion. A crash during an update can therefore
 require an online restart. Never restore an older directory snapshot to bypass
-these checks. Keep BIRD route sources disabled by default to avoid advertising
-before the agent takes control. New deployments should use FRR; see the
+these checks. The agent withdraws managed FRR networks on startup and waits for
+a valid sync or checkpoint before advertising. See the
 [production readiness and routing migration guide](production-readiness.md)
-for the supported matrix, BIRD-to-FRR migration/rollback and recommended
+for the supported matrix, pre-1.0 BIRD migration/rollback and recommended
 physical-host acceptance checklist.
 
 ### Per-prefix routing
 
-Use this mode with an externally managed `bird.conf`. Configure one initially
-disabled static protocol per prefix, and restrict BGP export to the intended
-static routes. Verify the mapping on the receiving peer: the agent checks the
-protocol type but cannot infer the routes in a disabled protocol.
+Use FRR with an externally managed `/etc/frr/frr.conf`. Restrict BGP export to
+the intended prefixes and leave managed `network` statements absent at boot.
+The agent adds or removes each `network <prefix>` under the configured local AS
+address-family. Verify the mapping on the receiving peer.
 
-```bird
-protocol static dns_a { disabled; ipv4; route 192.0.2.53/32 blackhole; }
-protocol static dns_b { disabled; ipv4; route 192.0.2.54/32 blackhole; }
-```
-
-On a drained node, remove the old shared route source, `bird.protocols`,
-`protocol_name`, `protocol_names` and `anycast_prefixes`. Disable config generation.
-Keep a shared DNS probe that does not depend on either site's individual zones.
-Merge these settings into `agent.yaml`:
+On a drained node, merge these settings into `agent.yaml`:
 
 ```yaml
 sync:
   max_staleness: 5m
   max_offline_duration: 1h
-bird:
+routing:
+  backend: frr
   enabled: true
+  local_as: 64511
+  socket_path: /run/frr/bgpd.vty
+  command_timeout: 5s
   prefix_policies:
     - prefix: 192.0.2.53/32
-      protocol: dns_a
       required_zones: [a.example.]
     - prefix: 192.0.2.54/32
-      protocol: dns_b
       required_zones: [b.example.]
 ```
 
@@ -167,17 +161,16 @@ receipt upstream before returning the node to service.
 
 ### Testing BGP route changes
 
-On a disposable Linux host with BIRD 2 (`bird2` on Debian/Ubuntu) and Go installed, run:
+Run the unit tests for the FRR route driver and health-to-routing state machine:
 
 ```sh
-PATH="$PATH:/usr/sbin" go test -count=1 -v -tags=integration -run '^TestBIRDPeer' ./internal/agent/bird
+go test ./internal/agent/frr ./internal/agent/routing
 ```
 
-The test starts two BIRD processes on `127.0.0.1:1179` and `127.0.0.2:1179`
-with temporary control sockets and no kernel protocol. It injects health signals
-into the agent's BIRD control loop and checks `192.0.2.53/32` on the receiving
-peer at startup, withdrawal, recovery and shutdown. It does not use a production
-socket or run the DNS probes.
+For a live change, use a disposable FRR host or staging site: drain the node,
+apply the configuration, verify `/status` prefix state, then check the receiving
+peer with `vtysh -c "show bgp ipv4 unicast"` and `vtysh -c "show bgp ipv6 unicast"`.
+Do not test against a production VTY socket without draining the node.
 
 ### Log Monitoring
 
@@ -535,9 +528,10 @@ systemctl restart arca-dns-agent
 # Check health status
 curl http://localhost:9090/status | jq '.health'
 
-# Check BIRD status
-birdc show protocols
-birdc show route
+# Check FRR status
+vtysh -c "show bgp summary"
+vtysh -c "show bgp ipv4 unicast"
+vtysh -c "show bgp ipv6 unicast"
 
 # Check NSD status
 nsd-control status

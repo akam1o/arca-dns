@@ -3,11 +3,13 @@
 English | [日本語](production-readiness.ja.md)
 
 This guide collects the v1.0.0 readiness checks: supported platforms, FRR
-outage validation, the BIRD-to-FRR migration and rollback procedure, and the
+outage validation, the pre-1.0 BIRD migration and rollback procedure, and the
 recommended operator acceptance checklist for physical hosts. Physical-host
 validation is an operator responsibility, not a release gate for arca-dns.
-BIRD remains supported only as a deprecated legacy backend until operators
-finish migrating; FRR is the default routing backend for new deployments.
+BIRD was removed in v1.0.0; FRR is the only routing backend. The migration and
+rollback procedure below is preserved for operators upgrading from 0.12.x or
+earlier: migrate sites to FRR before installing v1.0.0. The v1.0.0 agent rejects
+the legacy `bird` configuration block and requires `routing.backend: frr`.
 
 ## Supported matrix
 
@@ -17,12 +19,11 @@ finish migrating; FRR is the default routing backend for new deployments.
 | AlmaLinux 10.3 x86_64 (SELinux enforcing) | RPM + systemd | FRR 10.6.1 | Supported | Package upgrade to 0.12.0, Ansible zero-change replay, independent `bgpd`/`bfdd`/`zebra` SIGKILL recovery, corrupt-checkpoint rejection and resync |
 | Debian 13 | K3s agent Pod with host NSD and FRR | FRR 10.3 | Supported with host integration mounts | Host `bgpd` restart without Pod replacement; full FRR stop alert firing/clearing (see the [v0.10 lab](../deployments/lab/README.md#v0100-routing-reliability-and-observability-lab)) |
 | Agent container / Docker Compose | Container | Sync-only by default; host routing only with mounted host binaries and sockets | Supported for sync-only; host routing requires integration | No native FRR daemon in the image |
-| Debian 13 / AlmaLinux 10.3 | DEB/RPM + systemd | BIRD 2.17.6 / 3.4.1 | Deprecated legacy | BIRD-to-FRR migration and rollback tested on both sites; remove BIRD after the migration window |
+| Debian 13 / AlmaLinux 10.3 (pre-1.0) | DEB/RPM + systemd | BIRD 2.17.6 / 3.4.1 | Removed in v1.0.0 | Migrate to FRR before upgrading; BIRD-to-FRR migration and rollback tested on both sites |
 | Physical host | DEB/RPM + systemd | FRR | Supported; operator acceptance | Recommended checklist below; hardware/NIC/driver validation is the operator's responsibility |
 
 Unsupported or untested combinations should be treated as operator extensions:
-other OS versions, container-native routing, and BIRD on platforms outside the
-table above. The Ansible role requires Debian or RedHat OS families, systemd
+other OS versions, container-native routing, and BIRD (removed in v1.0.0). The Ansible role requires Debian or RedHat OS families, systemd
 and Python 3.
 
 ## FRR outage validation
@@ -49,12 +50,13 @@ site's IPv4 and IPv6 paths while the daemon was unavailable, and both paths
 plus BFD returned after recovery. The K3s host-FRR checks above cover the
 Kubernetes deployment method.
 
-## BIRD to FRR migration
+## Pre-1.0 BIRD migration and rollback
 
-Migrate one site at a time while the other site continues serving DNS and
-advertising the anycast prefixes. Keep the receiver's export filters and peer
-configuration under review; never run BIRD and FRR advertising the same
-prefixes from one site at the same time.
+On a 0.12.x or earlier deployment, migrate one site at a time while the other
+site continues serving DNS and advertising the anycast prefixes. Keep the
+receiver's export filters and peer configuration under review; never run BIRD
+and FRR advertising the same prefixes from one site at the same time. Complete
+the migration before upgrading the agent to v1.0.0.
 
 ### Prepare
 
@@ -89,7 +91,8 @@ prefixes from one site at the same time.
        recovery_threshold: 2
        min_state_duration: 1s
    ```
-   Remove or set `bird.enabled: false` so BIRD does not conflict with FRR.
+   Remove the legacy `bird` block; v1.0.0 rejects it. On pre-1.0 packages also
+   set `bird.enabled: false` so BIRD does not conflict with FRR.
    Validate with `arca-dns-agent check-config /etc/arca-dns/agent.yaml`.
 
 ### Switch the site
@@ -115,10 +118,12 @@ prefixes from one site at the same time.
    and IPv6 paths and BFD is up, then run a UDP and TCP DNS query. Repeat for
    the next site.
 
-### Roll back to BIRD
+### Roll back to BIRD (pre-1.0 packages only)
 
-If the receiver does not recover the site, or validation fails, roll back the
-same site before continuing:
+If the receiver does not recover the site, or validation fails on a pre-1.0
+deployment, roll back the same site before continuing. After upgrading to
+v1.0.0, keep the package backup needed for a downgrade or finish the migration
+before removing BIRD:
 
 1. Stop the agent, stop/disable FRR, restore the saved BIRD configuration and
    the saved BIRD agent YAML, then enable and start BIRD and the agent:
@@ -170,7 +175,8 @@ console access and a known-good backup.
    the controller, resync and verify a new valid checkpoint.
 5. **FRR failure and routing:** repeat independent `bgpd`/`bfdd`/`zebra`
    failures on the physical NIC, verify receiver withdrawal/recovery, local
-   DNS continuity and metrics; test migration/rollback if BIRD is present.
+   DNS continuity and metrics; if upgrading a pre-1.0 BIRD host, test
+   migration/rollback before upgrading.
 6. **Record evidence:** host model/NIC, OS/kernel, package version/digest,
    commands, timestamps, serials, hashes and receiver paths in the operator's
    change record.
