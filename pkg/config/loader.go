@@ -356,6 +356,23 @@ func validateControllerDNSSECConfig(cfg *ControllerConfig) error {
 	if cfg.DNSSEC.SchedulerEnabled && cfg.DNSSEC.SchedulerCheckInterval <= 0 {
 		return fmt.Errorf("invalid dnssec.scheduler_check_interval: must be positive when scheduler is enabled")
 	}
+	if cfg.DNSSEC.RolloverEnabled {
+		if !cfg.DNSSEC.SchedulerEnabled {
+			return fmt.Errorf("invalid dnssec.rollover_enabled: requires dnssec.scheduler_enabled")
+		}
+		if cfg.DNSSEC.RolloverPublishWait <= 0 {
+			return fmt.Errorf("invalid dnssec.rollover_publish_wait: must be positive when rollover is enabled")
+		}
+		if cfg.DNSSEC.RolloverRetireWait <= 0 {
+			return fmt.Errorf("invalid dnssec.rollover_retire_wait: must be positive when rollover is enabled")
+		}
+		if cfg.DNSSEC.ZSKRolloverInterval < 0 || cfg.DNSSEC.KSKRolloverInterval < 0 {
+			return fmt.Errorf("invalid dnssec rollover interval: must be non-negative")
+		}
+		if cfg.DNSSEC.ZSKRolloverInterval == 0 && cfg.DNSSEC.KSKRolloverInterval == 0 {
+			return fmt.Errorf("invalid dnssec rollover intervals: at least one must be positive when rollover is enabled")
+		}
+	}
 	return nil
 }
 

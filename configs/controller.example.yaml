@@ -98,6 +98,13 @@ dnssec:
   nsec3_salt_length: 8
   scheduler_enabled: true
   scheduler_check_interval: "1h"
+  # Scheduled rollover is opt-in. KSK rollover pauses in await_ds until an
+  # operator publishes the new DS and runs `dnssec rollover confirm-ds`.
+  rollover_enabled: false
+  rollover_publish_wait: "24h"
+  rollover_retire_wait: "48h"
+  zsk_rollover_interval: "2160h" # 90d
+  ksk_rollover_interval: "8760h" # 365d
   master_key_auto_generate: false
 
 logging:

@@ -262,6 +262,18 @@ func (km *KeyManager) loadKey(zone string, role KeyRole) (*KeyPair, error) {
 		return nil, fmt.Errorf("invalid key role: %s", role)
 	}
 
+	return km.loadKeyByTag(zoneFQDN, role, keyTag)
+}
+
+func (km *KeyManager) loadKeyByTag(zoneFQDN string, role KeyRole, keyTag uint16) (*KeyPair, error) {
+	if keyTag == 0 {
+		return nil, model.ErrZoneNotFound
+	}
+	zoneDir, err := km.getZoneDir(zoneFQDN)
+	if err != nil {
+		return nil, err
+	}
+
 	// Load the key files
 	pubFile, privFile, err := MakeKeyFilenames(zoneFQDN, km.algorithm, keyTag)
 	if err != nil {

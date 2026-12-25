@@ -332,6 +332,21 @@ type DNSSECConfig struct {
 	// SchedulerCheckInterval is how often to check for expiring signatures
 	SchedulerCheckInterval time.Duration `mapstructure:"scheduler_check_interval"`
 
+	// RolloverEnabled enables scheduled DNSSEC key rollover.
+	RolloverEnabled bool `mapstructure:"rollover_enabled"`
+
+	// RolloverPublishWait is the wait after publishing a new key before use.
+	RolloverPublishWait time.Duration `mapstructure:"rollover_publish_wait"`
+
+	// RolloverRetireWait is the wait before retiring an old key after activation.
+	RolloverRetireWait time.Duration `mapstructure:"rollover_retire_wait"`
+
+	// ZSKRolloverInterval is the interval between completed ZSK rollovers.
+	ZSKRolloverInterval time.Duration `mapstructure:"zsk_rollover_interval"`
+
+	// KSKRolloverInterval is the interval between completed KSK rollovers.
+	KSKRolloverInterval time.Duration `mapstructure:"ksk_rollover_interval"`
+
 	// MasterKeyAutoGenerate allows automatic generation of master key (dev only)
 	MasterKeyAutoGenerate bool `mapstructure:"master_key_auto_generate"`
 }
@@ -844,6 +859,11 @@ func DefaultControllerConfig() *ControllerConfig {
 			NSEC3SaltLength:        8,
 			SchedulerEnabled:       true,
 			SchedulerCheckInterval: 1 * time.Hour,
+			RolloverEnabled:        false,
+			RolloverPublishWait:    24 * time.Hour,
+			RolloverRetireWait:     48 * time.Hour,
+			ZSKRolloverInterval:    90 * 24 * time.Hour,
+			KSKRolloverInterval:    365 * 24 * time.Hour,
 			MasterKeyAutoGenerate:  false, // Disabled by default for production safety
 		},
 		Storage: StorageConfig{

@@ -503,3 +503,66 @@ successfully on both; the lab was then restored to the PostgreSQL
 configuration. DNSSEC master key auto-generation now takes a shared key
 directory lock, with a concurrent unit test verifying both callers obtain the
 same generated key.
+
+## v0.12.0 DNSSEC rollover, chain verification and load lab
+
+On 2026-12-25 we built a `0.11.1-next` snapshot from
+`feature/v0.12-dnssec-ops` and installed it on both v0.11 controllers
+(`arca-v11-ctrl1` `192.168.1.183`, `arca-v11-ctrl2` `192.168.1.115`). Both
+used the shared PostgreSQL 17 database and NFSv4 key/artifact directories,
+with `rollover_enabled: true`, a 5-second scheduler interval, 5-second publish
+wait, 10-second retire wait, 15-second ZSK interval and 25-second KSK interval
+to exercise the state machine quickly.
+
+Verified on the HA controller pair:
+
+- Creating `roll.lab.test.` initialized baseline completion timestamps for
+  both roles without immediately rolling existing zones. The next scheduler
+  run on the leader started a ZSK rollover (`21251 -> 50887`), persisted
+  `pre_publish` with both ZSK tags published, and re-signed the zone.
+- After the publish wait the rollover advanced to `activate` and activated
+  `50887`; after the retire wait it completed, re-signed with only `50887`
+  and removed the old ZSK key files. The completion timestamp was recorded.
+- A KSK rollover (`2487 -> 21987`) published both KSK tags and signed the
+  DNSKEY RRset with both. After the publish wait it paused in `await_ds`.
+  `dnssec export-ds --key-tag 21987` exported the new DS, and
+  `dnssec verify-zone` verified the dual-KSK signed artifact with that DS
+  (`DNSSEC chain valid for roll.lab.test.`). `dnssec rollover confirm-ds`
+  advanced it to `double_sign`; after the retire wait it completed, activated
+  `21987`, re-signed with only the new KSK and removed the old key files.
+- For interrupted-rollover recovery we stopped both controllers, advanced a
+  KSK rollover through `confirm-ds` and `complete` to persist
+  `needs_resign: true` with the new KSK active, then restarted both. ctrl1
+  reacquired scheduler leadership, re-signed `roll.lab.test.` with the new
+  active key set, cleared `needs_resign` and resumed scheduled rollovers.
+  The persisted state file is `{key_directory}/roll.lab.test./rollover.json`.
+
+For capacity and signed-update propagation measurements we used the existing
+v0.10 lab (`arca-v10-ctrl` `192.168.1.217`, `arca-v10-deb` `192.168.1.193`
+and `arca-v10-rpm` `192.168.1.74`; each VM 2 vCPU / 2 GB RAM). The controller
+served 3 zones with 12 total records. We ran the tools from
+`deployments/loadtest/` on `arca-v10-ctrl` against NSD on `arca-v10-rpm`
+(`www.lab.test. A`, expected `192.0.2.80`, authoritative answer required,
+16 concurrent workers, 20 seconds per transport, 0 errors):
+
+| Transport | Queries | QPS | p50 ms | p95 ms | p99 ms | max ms |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| UDP | 302,051 | 15,091.8 | 0.861 | 1.958 | 2.579 | 7.316 |
+| TCP | 171,313 | 8,559.3 | 1.629 | 3.245 | 4.163 | 10.357 |
+
+During the load run NSD used about 101 MB RSS, 3 threads and about 18% of one
+vCPU (1-second `/proc` samples, ~16–22 CPU ticks/s summed across NSD
+processes); the controller process RSS was about 43 MB. To reach NSD from the
+load client during the test its lab-only `nsd.conf` listen address was changed
+from loopback to `0.0.0.0`; the original configuration was restored
+afterwards.
+
+Signed-update propagation was measured with `propagation.py` updating the
+`lab.test.` SOA metadata through the controller API and polling SOA serials on
+both agents (`192.168.1.193:5353`, `192.168.1.74:53`). Five iterations with a
+1-second gap all succeeded (serials `2026122501` through `2026122505`):
+controller commit latency p50 6.532 ms / max 7.859 ms; per-agent propagation
+min 2,623.111 ms, p50 3,985.868 ms, p95/max 4,036.177 ms. Both agents observed
+every new serial on the same poll within a few hundred microseconds of each
+other. NSD listen addresses used for this test were also restored to their
+original loopback configuration.

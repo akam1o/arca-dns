@@ -47,6 +47,15 @@ type KeyPair struct {
 	Private crypto.PrivateKey
 }
 
+// SigningKeySet is the set of published keys used to sign a zone. During a
+// rollover both the old and new key of the rolling role are included.
+type SigningKeySet struct {
+	KSKs         []*KeyPair
+	ZSKs         []*KeyPair
+	ActiveKSKTag uint16
+	ActiveZSKTag uint16
+}
+
 // NormalizeZoneFQDN normalizes a zone name to FQDN format (with trailing dot).
 // Examples:
 //   - "example.com" -> "example.com."

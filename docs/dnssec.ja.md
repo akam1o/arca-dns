@@ -184,14 +184,92 @@ example.com. 3600 IN DS 12345 13 2 A1B2C3D4E5F6...
 ## 鍵ローテーション
 
 DNSSEC 鍵のローテーションは、セキュリティ上のベストプラクティスとして定期的に実施するべきです。
+controller はスケジュールされたロールオーバーを、二重署名と永続状態付きで実行します。
+controller が再起動・フェイルオーバーしても、処理途中で active key が切り替わらず、
+保存済みの状態から再開します。
 
-### KSK ローテーション（手動手順）
+### スケジュールされたロールオーバー
+
+controller 設定でロールオーバーを有効にします。
+
+```yaml
+dnssec:
+  scheduler_enabled: true
+  scheduler_check_interval: "1h"
+  rollover_enabled: true
+  rollover_publish_wait: "24h"   # 新しい鍵を公開してからの待ち時間
+  rollover_retire_wait: "48h"    # activate / DS 確認後の二重署名期間
+  zsk_rollover_interval: "2160h" # 90 日。0 でスケジュール ZSK ロールオーバーを無効化
+  ksk_rollover_interval: "8760h" # 365 日。0 でスケジュール KSK ロールオーバーを無効化
+```
+
+ロールオーバー処理は leader に選出された controller の scheduler だけで実行されます。
+状態はゾーンごとに `{key_directory}/<zone>/rollover.json` へ保存され、ロールオーバー中は
+zone 署名の鍵セットに公開中の全鍵が含まれます。
+
+**ZSK ロールオーバーのフェーズ**:
+
+1. `pre_publish`: 新しい ZSK を生成し、DNSKEY RRset に公開して、全署名を旧 ZSK と
+   新 ZSK の両方で行います。ゾーンは再署名されます。
+2. `activate`: `rollover_publish_wait` 経過後、`active.json` で新しい ZSK を active に
+   します。移行中は両方の ZSK で署名を続けます。
+3. 完了: `rollover_retire_wait` 経過後、新 ZSK だけを公開し、ゾーンを再署名して
+   旧鍵ファイルを削除します。
+
+**KSK ロールオーバーのフェーズ**:
+
+1. `pre_publish`: 新しい KSK を生成し、両方の KSK を DNSKEY RRset に公開して
+   DNSKEY RRset の署名に使います。ゾーンは再署名されます。
+2. `await_ds`: `rollover_publish_wait` 経過後、運用者が親ゾーンへ新 DS を公開して
+   確認するまで停止します。
+3. `double_sign`: `dnssec rollover confirm-ds` 後も両方の KSK で署名を続けます。
+   `rollover_retire_wait` 経過後、新 KSK だけを公開し、ゾーンを再署名して
+   旧鍵ファイルを削除します。
+
+`await_ds` 中に新しい KSK の DS を出力します。
+
+```bash
+arca-dns-controller dnssec rollover status --zone example.com.
+arca-dns-controller dnssec export-ds --zone example.com. --key-tag <new-tag> > new-ds.txt
+```
+
+親ゾーンが新 DS を公開し（旧 DS もまだ存在する状態で）、ロールオーバーを確認・完了します。
+
+```bash
+arca-dns-controller dnssec rollover confirm-ds --zone example.com.
+```
+
+`dnssec rollover status`、`start --role ksk|zsk`、`confirm-ds`、`complete` は
+共有鍵ディレクトリを読み書きします。同じ鍵ディレクトリをマウントした任意の controller
+から実行できます。`start` はスケジュール外のロールオーバーを開始する場合にのみ使い、
+署名とフェーズ遷移は leader scheduler が行います。
+
+controller が状態変更を保存した後、ゾーンの再署名前に停止した場合、
+`rollover.json` の `needs_resign: true` が残ります。次回 scheduler 実行時に、
+現在公開中の鍵セットでゾーンを再署名してフラグを解除してから状態機械を進めます。
+状態と鍵操作は共有鍵ディレクトリのロックで保護されるため、2 台の controller が
+同じロールオーバーを二重に進めることはありません。
+
+親 DS から DNSKEY RRset、全署名 RRset までの信頼の連鎖を検証します。
+
+```bash
+curl -sS -H "X-API-Key: $API_KEY" \
+  "https://controller/api/v1/zones/example.com./signed" > example.com.signed
+arca-dns-controller dnssec verify-zone \
+  --zone example.com. --signed-file example.com.signed --ds-file new-ds.txt
+```
+
+検証器は、指定した DS のいずれかが DNSKEY と一致すること、DNSKEY RRset がその
+DS に紐づく KSK で署名されていること、全 RRset が公開鍵による有効な RRSIG を持つ
+ことを確認します。KSK ロールオーバー中で両方の KSK を含む署名済みゾーンは旧 DS でも
+新 DS でも検証に成功し、完了後は新 DS でのみ成功します。
+
+### KSK ローテーション（緊急時手順）
 
 ⚠️ **重要**: KSK ローテーションは親ゾーンとの調整が必要です。
-
-**タイムライン**: 各ステップ間は「親ゾーン TTL の 2 倍」程度を確保してください。
-
-現在のリリースでは、完全な pre-publish や double-signature rollover は未実装です。`generate-keys --rotate --activate-now` は新しい KSK/ZSK を即 active にするため、親ゾーンが新 DS を公開する前に scheduler、zone 更新、record 更新、on-demand re-sign が走ると DNSSEC 検証が壊れ得ます。
+通常は上記のスケジュールされたロールオーバーを使ってください。scheduler を待てず
+即時にローテーションする必要がある場合に限り、即時ローテーション CLI を使えます。
+ただし新しい鍵を即 active にし、両方の鍵セットを公開する段階を経ません。
 
 1. **制御された maintenance window に入る**（Day 0 前）
    - DNSSEC scheduler を無効化するか、再署名可能な controller instance を停止する。
@@ -200,10 +278,8 @@ DNSSEC 鍵のローテーションは、セキュリティ上のベストプラ�
 
 2. **新しい鍵ペアを生成して active にする**（Day 0）
    ```bash
-   # --activate-now は新しい KSK/ZSK を即 active にすることを明示的に確認します。
    arca-dns-controller dnssec generate-keys --zone example.com. --rotate --activate-now
    ```
-   これは `active.json` を更新しますが、cached signed zone artifact を置き換える処理ではありません。
 
 3. **新しい DS レコードを出力**
    ```bash
@@ -211,14 +287,12 @@ DNSSEC 鍵のローテーションは、セキュリティ上のベストプラ�
    ```
 
 4. **親ゾーンへ新 DS を提出**（Day 0）
-   - レジストラへ提出
-   - 旧 DS も維持（旧/新 DS が共存する期間を設ける）
+   - レジストラへ提出し、両方が有効な間は旧 DS も維持する。
 
 5. **親ゾーンの伝播を待つ**（Day 0 + parent TTL）
-   - `dig +dnssec example.com DS` で検証
-   - 新 DS が public resolver から見えるまで、scheduler の再開や zone/record 書き込みを行わない。
+   - `dig +dnssec example.com DS` で検証する。
 
-6. **active key で再署名を発生させる**（新 DS が見えるようになった後）
+6. **active key で再署名を発生させる**
    ```bash
    BASE="https://controller/api/v1"
    API_KEY="your-api-key"
@@ -234,28 +308,25 @@ DNSSEC 鍵のローテーションは、セキュリティ上のベストプラ�
        --data-binary @-
    ```
    `PUT /zones/:name` は records を保持します。ここでは、すでに rotate 済みの鍵で再署名するために zone version を進める目的で使います。
-   新しい signed zone を検証した後、scheduler と通常の zone/record 書き込みを再開します。
 
 7. **親ゾーンから旧 DS を削除**（Day 0 + 3× parent TTL）
-   - レジストラへ削除依頼
    - 旧署名の期限切れ後、inactive な鍵ファイルを削除します。
      ```bash
      arca-dns-controller dnssec remove-old-keys --zone example.com.
      ```
 
-### ZSK ローテーション（簡略）
+### ZSK ローテーション（緊急時手順）
 
-ZSK ローテーション自体は親ゾーン調整が不要ですが、現在の CLI では `--rotate --activate-now` が KSK/ZSK の両方を rotate します。KSK が変わる場合は、上記の KSK 手順に従って combined rollover として扱ってください。
-
-**タイムライン**: 各ステップ間は「ゾーン最大 TTL の 2 倍」程度を確保してください。
+ZSK ローテーションは親ゾーンとの調整が不要です。通常はスケジュールされた
+ロールオーバーを使います。即時 CLI の `--rotate --activate-now` は KSK と ZSK を
+同時に rotate します。
 
 1. **新しい鍵を生成して active にする**
    ```bash
    arca-dns-controller dnssec generate-keys --zone example.com. --rotate --activate-now
    ```
 
-2. **再署名を発生させる**
-   - KSK 手順と同じ `PUT /zones/:name` の再署名ステップを使います。
+2. **再署名を発生させる** - 上記の `PUT /zones/:name` を使います。
 
 3. **旧署名の期限切れを待つ**（Day 0 + 2× max TTL）
 
@@ -263,8 +334,6 @@ ZSK ローテーション自体は親ゾーン調整が不要ですが、現在�
    ```bash
    arca-dns-controller dnssec remove-old-keys --zone example.com.
    ```
-
-**Note**: 現在のリリースでは、自動鍵ローテーションと double-signature rollover は未実装です。
 
 ## バックアップと復旧
 
@@ -274,6 +343,7 @@ ZSK ローテーション自体は親ゾーン調整が不要ですが、現在�
 1. マスターキー: `{key_directory}/_masterkey`
 2. 全ゾーンの鍵ファイル: `{key_directory}/*/*.key` と `{key_directory}/*/*.private.enc`
 3. active 鍵の追跡: `{key_directory}/*/active.json`
+4. ロールオーバー状態: `{key_directory}/*/rollover.json`（進行中のロールオーバーと `needs_resign` 復旧状態を保持）
 
 **バックアップスクリプト例**:
 ```bash

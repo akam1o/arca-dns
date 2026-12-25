@@ -184,14 +184,97 @@ example.com. 3600 IN DS 12345 13 2 A1B2C3D4E5F6...
 ## Key Rotation
 
 DNSSEC key rotation should be performed periodically for security best practices.
+The controller supports scheduled rollover with double signatures and durable
+state, so a restarted or failed-over controller resumes the rollover instead of
+changing the active key mid-flight.
 
-### KSK Rotation (Manual Procedure)
+### Scheduled Rollover
+
+Enable rollover in the controller configuration:
+
+```yaml
+dnssec:
+  scheduler_enabled: true
+  scheduler_check_interval: "1h"
+  rollover_enabled: true
+  rollover_publish_wait: "24h"   # wait after publishing the new key
+  rollover_retire_wait: "48h"    # double-sign wait after activation / DS confirmation
+  zsk_rollover_interval: "2160h" # 90 days; set 0 to disable scheduled ZSK rollover
+  ksk_rollover_interval: "8760h" # 365 days; set 0 to disable scheduled KSK rollover
+```
+
+Rollover processing runs only on the leader-elected controller scheduler. The
+state is stored per zone in `{key_directory}/<zone>/rollover.json`; the zone
+signing key set includes every published key while a rollover is active.
+
+**ZSK rollover phases**:
+
+1. `pre_publish`: a new ZSK is generated, published in the DNSKEY RRset and
+   used together with the old ZSK for all signatures. The zone is re-signed.
+2. `activate`: after `rollover_publish_wait`, the new ZSK becomes active in
+   `active.json`. Both ZSKs still sign during the transition.
+3. Completion: after `rollover_retire_wait`, the new ZSK is the only published
+   ZSK, the zone is re-signed and old key files are removed.
+
+**KSK rollover phases**:
+
+1. `pre_publish`: a new KSK is generated and both KSKs are published and used
+   to sign the DNSKEY RRset. The zone is re-signed.
+2. `await_ds`: after `rollover_publish_wait`, rollover pauses until the operator
+   publishes the new DS at the parent and confirms it.
+3. `double_sign`: after `dnssec rollover confirm-ds`, both KSKs continue to
+   sign. After `rollover_retire_wait`, the new KSK becomes the only published
+   KSK, the zone is re-signed and old key files are removed.
+
+Export the DS for the new KSK while in `await_ds`:
+
+```bash
+arca-dns-controller dnssec rollover status --zone example.com.
+arca-dns-controller dnssec export-ds --zone example.com. --key-tag <new-tag> > new-ds.txt
+```
+
+After the parent has published the new DS (and while the old DS still exists),
+confirm and complete the rollover:
+
+```bash
+arca-dns-controller dnssec rollover confirm-ds --zone example.com.
+```
+
+`dnssec rollover status`, `start --role ksk|zsk`, `confirm-ds` and `complete`
+read and update the shared key directory. They can be run on any controller
+instance that mounts the same key directory. Use `start` only to trigger an
+out-of-schedule rollover; the leader scheduler still performs the signing and
+phase transitions.
+
+If a controller crashes after persisting a state change but before the zone is
+re-signed, `rollover.json` carries `needs_resign: true`. The next scheduler run
+re-signs the zone with the currently published key set and clears the flag
+before advancing the state machine. The state and key operations use the shared
+key-directory lock, so two controllers do not advance the same rollover twice.
+
+Verify the chain of trust from the parent DS through the DNSKEY RRset and every
+signed RRset:
+
+```bash
+curl -sS -H "X-API-Key: $API_KEY" \
+  "https://controller/api/v1/zones/example.com./signed" > example.com.signed
+arca-dns-controller dnssec verify-zone \
+  --zone example.com. --signed-file example.com.signed --ds-file new-ds.txt
+```
+
+The verifier checks that at least one supplied DS matches a DNSKEY, that the
+DNSKEY RRset is signed by that DS-anchored KSK, and that every RRset has a
+valid RRSIG from a published key. During a KSK rollover, a signed zone that
+contains both KSKs verifies with either the old or the new DS; after completion
+it verifies only with the new DS.
+
+### Manual KSK Rotation (Emergency Procedure)
 
 ⚠️ **Important**: KSK rotation requires coordination with the parent zone.
-
-**Timeline**: Allow 2× parent zone TTL between steps.
-
-The current release does not support a fully automatic pre-publish or double-signature rollover. `generate-keys --rotate --activate-now` makes the new KSK/ZSK active immediately, so any scheduler run, zone update, record update, or on-demand re-sign before the parent publishes the new DS can break validation.
+Use the scheduled rollover above for normal operation. If you must rotate
+immediately without waiting for the scheduler, you can still use the
+immediate-rotation CLI, but it activates the new keys at once and does not
+publish both key sets first.
 
 1. **Enter a controlled maintenance window** (before Day 0)
    - Disable the DNSSEC scheduler or stop controller instances that can re-sign zones.
@@ -200,10 +283,8 @@ The current release does not support a fully automatic pre-publish or double-sig
 
 2. **Generate and activate a new key pair** (Day 0)
    ```bash
-   # --activate-now confirms that the new KSK/ZSK should become active immediately.
    arca-dns-controller dnssec generate-keys --zone example.com. --rotate --activate-now
    ```
-   This updates `active.json`; it does not by itself replace a cached signed zone artifact.
 
 3. **Export new DS record**
    ```bash
@@ -211,14 +292,12 @@ The current release does not support a fully automatic pre-publish or double-sig
    ```
 
 4. **Submit new DS to parent zone** (Day 0)
-   - Submit to registrar
-   - Keep old DS record active (both old and new DS records should coexist)
+   - Submit to registrar and keep the old DS active while both are valid.
 
 5. **Wait for parent zone propagation** (Day 0 + parent TTL)
    - Verify with: `dig +dnssec example.com DS`
-   - Do not resume scheduler or allow zone/record writes until the new DS is visible from public resolvers.
 
-6. **Trigger re-signing with the active keys** (after the new DS is visible)
+6. **Trigger re-signing with the active keys**
    ```bash
    BASE="https://controller/api/v1"
    API_KEY="your-api-key"
@@ -234,28 +313,25 @@ The current release does not support a fully automatic pre-publish or double-sig
        --data-binary @-
    ```
    `PUT /zones/:name` preserves records; it is used here only to bump the zone version and re-sign with the already rotated keys.
-   After verifying the new signed zone, resume the scheduler and normal zone/record writes.
 
 7. **Remove old DS from parent zone** (Day 0 + 3× parent TTL)
-   - Request removal from registrar
    - After old signatures have expired, remove inactive key files:
      ```bash
      arca-dns-controller dnssec remove-old-keys --zone example.com.
      ```
 
-### ZSK Rotation (Simplified)
+### Manual ZSK Rotation (Emergency Procedure)
 
-ZSK rotation does not require parent zone coordination, but the current CLI rotates KSK and ZSK together when `--rotate --activate-now` is used. Treat it as a combined rollover and follow the KSK procedure above whenever the KSK changes.
-
-**Timeline**: Allow 2× zone maximum TTL between steps.
+ZSK rotation does not require parent zone coordination. The scheduled rollover
+above is preferred; the immediate CLI rotates KSK and ZSK together when
+`--rotate --activate-now` is used.
 
 1. **Generate and activate new keys**
    ```bash
    arca-dns-controller dnssec generate-keys --zone example.com. --rotate --activate-now
    ```
 
-2. **Trigger re-signing**
-   - Use the same `PUT /zones/:name` re-signing step from the KSK procedure.
+2. **Trigger re-signing** using the `PUT /zones/:name` step above.
 
 3. **Wait for old signatures to expire** (Day 0 + 2× max TTL)
 
@@ -263,8 +339,6 @@ ZSK rotation does not require parent zone coordination, but the current CLI rota
    ```bash
    arca-dns-controller dnssec remove-old-keys --zone example.com.
    ```
-
-**Note**: Automated key rotation and double-signature rollover are not implemented in the current release.
 
 ## Backup and Recovery
 
@@ -274,6 +348,7 @@ ZSK rotation does not require parent zone coordination, but the current CLI rota
 1. Master key: `{key_directory}/_masterkey`
 2. All zone key files: `{key_directory}/*/*.key` and `{key_directory}/*/*.private.enc`
 3. Active key tracking: `{key_directory}/*/active.json`
+4. Rollover state: `{key_directory}/*/rollover.json` (preserves in-progress rollover and `needs_resign` recovery state)
 
 **Backup script example**:
 ```bash

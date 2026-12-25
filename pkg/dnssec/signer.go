@@ -95,41 +95,56 @@ func (s *ZoneSigner) SignZoneContext(ctx context.Context, zone *model.Zone) (*mo
 		return nil, nil, fmt.Errorf("invalid zone name: %w", err)
 	}
 
-	// Ensure keys exist for this zone
-	ksk, zsk, err := s.keyManager.EnsureZoneKeysContext(ctx, normalizedZoneName)
+	keys, err := s.keyManager.SigningKeySetContext(ctx, normalizedZoneName)
 	if err != nil {
 		return nil, nil, fmt.Errorf("failed to get zone keys: %w", err)
 	}
 
-	return s.signZoneWithKeys(zone, normalizedZoneName, ksk, zsk)
+	return s.signZoneWithKeySet(zone, normalizedZoneName, keys)
 }
 
-// SignZoneWithKeys signs a zone with a caller-provided key snapshot.
+// SignZoneWithKeys signs a zone with a caller-provided single-key snapshot.
 func (s *ZoneSigner) SignZoneWithKeys(zone *model.Zone, ksk, zsk *KeyPair) (*model.Zone, []dns.RR, error) {
-	if zone == nil {
-		return nil, nil, fmt.Errorf("zone is nil")
-	}
 	if ksk == nil || zsk == nil {
 		return nil, nil, fmt.Errorf("dnssec keys are required")
 	}
+	return s.SignZoneWithKeySet(zone, &SigningKeySet{
+		KSKs:         []*KeyPair{ksk},
+		ZSKs:         []*KeyPair{zsk},
+		ActiveKSKTag: ksk.ID.KeyTag,
+		ActiveZSKTag: zsk.ID.KeyTag,
+	})
+}
 
+// SignZoneWithKeySet signs a zone with a caller-provided published key set.
+func (s *ZoneSigner) SignZoneWithKeySet(zone *model.Zone, keys *SigningKeySet) (*model.Zone, []dns.RR, error) {
+	if zone == nil {
+		return nil, nil, fmt.Errorf("zone is nil")
+	}
+	if keys == nil || len(keys.KSKs) == 0 || len(keys.ZSKs) == 0 {
+		return nil, nil, fmt.Errorf("dnssec keys are required")
+	}
+	for _, key := range append(append([]*KeyPair(nil), keys.KSKs...), keys.ZSKs...) {
+		if key == nil {
+			return nil, nil, fmt.Errorf("dnssec keys are required")
+		}
+	}
 	normalizedZoneName, err := NormalizeZoneFQDN(zone.Name)
 	if err != nil {
 		return nil, nil, fmt.Errorf("invalid zone name: %w", err)
 	}
-
-	return s.signZoneWithKeys(zone, normalizedZoneName, ksk, zsk)
+	return s.signZoneWithKeySet(zone, normalizedZoneName, keys)
 }
 
-func (s *ZoneSigner) signZoneWithKeys(zone *model.Zone, normalizedZoneName string, ksk, zsk *KeyPair) (*model.Zone, []dns.RR, error) {
+func (s *ZoneSigner) signZoneWithKeySet(zone *model.Zone, normalizedZoneName string, keys *SigningKeySet) (*model.Zone, []dns.RR, error) {
 	// Convert zone to RRs
 	rrs, err := s.modelToRRs(zone, normalizedZoneName)
 	if err != nil {
 		return nil, nil, fmt.Errorf("failed to convert zone to RRs: %w", err)
 	}
 
-	// Add DNSKEY records
-	dnskeys := s.createDNSKEYRecords(normalizedZoneName, ksk, zsk)
+	// Add DNSKEY records for every published key.
+	dnskeys := s.createDNSKEYRecords(normalizedZoneName, keys.KSKs, keys.ZSKs)
 	rrs = append(rrs, dnskeys...)
 
 	// Group RRsets by (owner, type)
@@ -138,7 +153,7 @@ func (s *ZoneSigner) signZoneWithKeys(zone *model.Zone, normalizedZoneName strin
 		return nil, nil, fmt.Errorf("failed to group RRsets: %w", err)
 	}
 
-	// Sign each RRset
+	// Sign each RRset with every published key for its role.
 	signedRRs := make([]dns.RR, 0, len(rrs)*2)
 	for _, rrset := range rrsets {
 		// Skip only RRSIG records (to avoid double-signing)
@@ -148,21 +163,18 @@ func (s *ZoneSigner) signZoneWithKeys(zone *model.Zone, normalizedZoneName strin
 
 		signedRRs = append(signedRRs, rrset...)
 
-		var signingKey *KeyPair
+		signingKeys := keys.ZSKs
 		if rrset[0].Header().Rrtype == dns.TypeDNSKEY {
-			// DNSKEY RRset is signed with KSK
-			signingKey = ksk
-		} else {
-			// All other RRsets are signed with ZSK
-			signingKey = zsk
+			signingKeys = keys.KSKs
 		}
-
-		rrsig, err := s.signRRset(rrset, signingKey, normalizedZoneName)
-		if err != nil {
-			return nil, nil, fmt.Errorf("failed to sign RRset %s/%s: %w",
-				rrset[0].Header().Name, dns.TypeToString[rrset[0].Header().Rrtype], err)
+		for _, signingKey := range signingKeys {
+			rrsig, err := s.signRRset(rrset, signingKey, normalizedZoneName)
+			if err != nil {
+				return nil, nil, fmt.Errorf("failed to sign RRset %s/%s: %w",
+					rrset[0].Header().Name, dns.TypeToString[rrset[0].Header().Rrtype], err)
+			}
+			signedRRs = append(signedRRs, rrsig)
 		}
-		signedRRs = append(signedRRs, rrsig)
 	}
 
 	var nsec3Params *NSEC3Params
@@ -174,15 +186,17 @@ func (s *ZoneSigner) signZoneWithKeys(zone *model.Zone, normalizedZoneName strin
 		}
 		nsec3Params = &params
 
-		// Sign NSEC3 and NSEC3PARAM records with ZSK.
+		// Sign NSEC3 and NSEC3PARAM records with every published ZSK.
 		for _, nsec3RR := range nsec3Records {
 			signedRRs = append(signedRRs, nsec3RR)
 
-			rrsig, err := s.signRRset([]dns.RR{nsec3RR}, zsk, normalizedZoneName)
-			if err != nil {
-				return nil, nil, fmt.Errorf("failed to sign NSEC3 record %s: %w", nsec3RR.Header().Name, err)
+			for _, zsk := range keys.ZSKs {
+				rrsig, err := s.signRRset([]dns.RR{nsec3RR}, zsk, normalizedZoneName)
+				if err != nil {
+					return nil, nil, fmt.Errorf("failed to sign NSEC3 record %s: %w", nsec3RR.Header().Name, err)
+				}
+				signedRRs = append(signedRRs, rrsig)
 			}
-			signedRRs = append(signedRRs, rrsig)
 		}
 	} else {
 		nsecRecords, err := GenerateNSECChain(normalizedZoneName, signedRRs, zone.SOA.Minimum)
@@ -193,11 +207,13 @@ func (s *ZoneSigner) signZoneWithKeys(zone *model.Zone, normalizedZoneName strin
 		for _, nsecRR := range nsecRecords {
 			signedRRs = append(signedRRs, nsecRR)
 
-			rrsig, err := s.signRRset([]dns.RR{nsecRR}, zsk, normalizedZoneName)
-			if err != nil {
-				return nil, nil, fmt.Errorf("failed to sign NSEC record %s: %w", nsecRR.Header().Name, err)
+			for _, zsk := range keys.ZSKs {
+				rrsig, err := s.signRRset([]dns.RR{nsecRR}, zsk, normalizedZoneName)
+				if err != nil {
+					return nil, nil, fmt.Errorf("failed to sign NSEC record %s: %w", nsecRR.Header().Name, err)
+				}
+				signedRRs = append(signedRRs, rrsig)
 			}
-			signedRRs = append(signedRRs, rrsig)
 		}
 	}
 
@@ -205,7 +221,7 @@ func (s *ZoneSigner) signZoneWithKeys(zone *model.Zone, normalizedZoneName strin
 	sortRRs(signedRRs)
 
 	// Convert back to model.Zone
-	signedZone, err := s.rrsToModel(zone, signedRRs, ksk, zsk, normalizedZoneName)
+	signedZone, err := s.rrsToModel(zone, signedRRs, keys, normalizedZoneName)
 	if err != nil {
 		return nil, nil, fmt.Errorf("failed to convert signed RRs to zone: %w", err)
 	}
@@ -351,11 +367,15 @@ func (s *ZoneSigner) recordToRR(origin string, record *model.Record) (dns.RR, er
 }
 
 // createDNSKEYRecords creates DNSKEY RRs from zone keys.
-func (s *ZoneSigner) createDNSKEYRecords(zoneName string, ksk, zsk *KeyPair) []dns.RR {
-	return []dns.RR{
-		&ksk.DNSKEY,
-		&zsk.DNSKEY,
+func (s *ZoneSigner) createDNSKEYRecords(zoneName string, ksks, zsks []*KeyPair) []dns.RR {
+	records := make([]dns.RR, 0, len(ksks)+len(zsks))
+	for _, key := range ksks {
+		records = append(records, &key.DNSKEY)
 	}
+	for _, key := range zsks {
+		records = append(records, &key.DNSKEY)
+	}
+	return records
 }
 
 // signRRset signs an RRset and returns the RRSIG record.
@@ -414,7 +434,7 @@ func rrsigLabelCount(owner string) uint8 {
 }
 
 // rrsToModel converts signed RRs back to model.Zone.
-func (s *ZoneSigner) rrsToModel(originalZone *model.Zone, signedRRs []dns.RR, ksk, zsk *KeyPair, normalizedZoneName string) (*model.Zone, error) {
+func (s *ZoneSigner) rrsToModel(originalZone *model.Zone, signedRRs []dns.RR, keys *SigningKeySet, normalizedZoneName string) (*model.Zone, error) {
 	// Enable DNSSEC
 	now := s.clock()
 
@@ -431,11 +451,19 @@ func (s *ZoneSigner) rrsToModel(originalZone *model.Zone, signedRRs []dns.RR, ks
 	if !ok {
 		return nil, fmt.Errorf("signed RRs contain no RRSIG records")
 	}
+	activeKSKTag := keys.ActiveKSKTag
+	if activeKSKTag == 0 {
+		activeKSKTag = keys.KSKs[0].DNSKEY.KeyTag()
+	}
+	activeZSKTag := keys.ActiveZSKTag
+	if activeZSKTag == 0 {
+		activeZSKTag = keys.ZSKs[0].DNSKEY.KeyTag()
+	}
 	signedZone.DNSSEC = &model.DNSSECConfig{
 		Enabled:             true,
-		Algorithm:           ksk.DNSKEY.Algorithm,
-		KSKKeyTag:           ksk.DNSKEY.KeyTag(),
-		ZSKKeyTag:           zsk.DNSKEY.KeyTag(),
+		Algorithm:           keys.KSKs[0].DNSKEY.Algorithm,
+		KSKKeyTag:           activeKSKTag,
+		ZSKKeyTag:           activeZSKTag,
 		SignatureExpiration: &expiration,
 	}
 

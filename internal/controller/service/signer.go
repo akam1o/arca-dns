@@ -40,14 +40,16 @@ const (
 
 // SigningService handles DNSSEC signing operations and signed zone storage.
 type SigningService struct {
-	store        backend.ZoneStore
-	keyManager   *dnssec.KeyManager
-	logger       *zap.Logger
-	zoneLocks    sync.Map // map[string]*zoneSigningLock - per-zone locks for concurrent signing safety
-	artifactDir  string
-	maxArtifacts int
-	metrics      *ctrlmetrics.ControllerMetrics
-	options      dnssec.SignerOptions
+	store           backend.ZoneStore
+	keyManager      *dnssec.KeyManager
+	logger          *zap.Logger
+	zoneLocks       sync.Map // map[string]*zoneSigningLock - per-zone locks for concurrent signing safety
+	artifactDir     string
+	maxArtifacts    int
+	metrics         *ctrlmetrics.ControllerMetrics
+	options         dnssec.SignerOptions
+	rolloverEnabled bool
+	rolloverPolicy  dnssec.RolloverPolicy
 }
 
 type zoneSigningLock struct {
@@ -260,17 +262,17 @@ func (s *SigningService) SignZone(ctx context.Context, zone *model.Zone) (*Signe
 		return nil, fmt.Errorf("build unsigned RRs: %w", err)
 	}
 
-	// Ensure keys exist for the zone
-	ksk, zsk, err := s.keyManager.EnsureZoneKeysContext(ctx, zone.Name)
+	// Ensure keys exist for the zone and load all published rollover keys.
+	keys, err := s.keyManager.SigningKeySetContext(ctx, zone.Name)
 	if err != nil {
 		status = "error"
-		return nil, fmt.Errorf("failed to ensure zone keys: %w", err)
+		return nil, fmt.Errorf("failed to load zone keys: %w", err)
 	}
 
 	signer := dnssec.NewZoneSigner(s.keyManager, s.options)
 
 	// Sign the zone
-	signedZone, signedRRs, err := signer.SignZoneWithKeys(zone, ksk, zsk)
+	signedZone, signedRRs, err := signer.SignZoneWithKeySet(zone, keys)
 	if err != nil {
 		status = "error"
 		return nil, fmt.Errorf("failed to sign zone: %w", err)
@@ -284,10 +286,18 @@ func (s *SigningService) SignZone(ctx context.Context, zone *model.Zone) (*Signe
 	}
 
 	// Extract metadata
+	activeKSKTag := keys.ActiveKSKTag
+	if activeKSKTag == 0 {
+		activeKSKTag = keys.KSKs[0].ID.KeyTag
+	}
+	activeZSKTag := keys.ActiveZSKTag
+	if activeZSKTag == 0 {
+		activeZSKTag = keys.ZSKs[0].ID.KeyTag
+	}
 	metadata := SigningMetadata{
-		KSKKeyTag:  ksk.ID.KeyTag,
-		ZSKKeyTag:  zsk.ID.KeyTag,
-		Algorithm:  ksk.ID.Algorithm,
+		KSKKeyTag:  activeKSKTag,
+		ZSKKeyTag:  activeZSKTag,
+		Algorithm:  keys.KSKs[0].ID.Algorithm,
 		Inception:  0,
 		Expiration: 0,
 	}
@@ -895,25 +905,27 @@ func (s *SigningService) GetDSRecords(ctx context.Context, zoneName string) ([]s
 	}
 	defer lock.Unlock()
 
-	// Ensure keys exist
-	ksk, _, err := s.keyManager.EnsureZoneKeysContext(ctx, zoneName)
+	keys, err := s.keyManager.SigningKeySetContext(ctx, zoneName)
 	if err != nil {
 		return nil, fmt.Errorf("failed to get zone keys: %w", err)
 	}
 
-	// Export DS records for both SHA-256 and SHA-384
+	// Export DS records for every published KSK (old and new during rollover).
 	var dsStrings []string
-	for _, digestType := range []uint8{dns.SHA256, dns.SHA384} {
-		ds := ksk.DNSKEY.ToDS(digestType)
-		if ds == nil {
-			return nil, fmt.Errorf("failed to export DS record (digest type %d)", digestType)
+	for _, ksk := range keys.KSKs {
+		for _, digestType := range []uint8{dns.SHA256, dns.SHA384} {
+			ds := ksk.DNSKEY.ToDS(digestType)
+			if ds == nil {
+				return nil, fmt.Errorf("failed to export DS record (digest type %d)", digestType)
+			}
+			dsStrings = append(dsStrings, ds.String())
 		}
-		dsStrings = append(dsStrings, ds.String())
+		s.logger.Info("DS records retrieved",
+			zap.String("zone", zoneName),
+			zap.Uint16("keytag", ksk.ID.KeyTag))
 	}
-
 	s.logger.Info("DS records retrieved",
 		zap.String("zone", zoneName),
-		zap.Uint16("keytag", ksk.ID.KeyTag),
 		zap.Int("ds_count", len(dsStrings)))
 
 	return dsStrings, nil

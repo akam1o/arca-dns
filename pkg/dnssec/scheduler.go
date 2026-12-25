@@ -46,6 +46,11 @@ type Signer interface {
 	ResignZone(ctx context.Context, zoneName string) error
 }
 
+// RolloverProcessor advances scheduled DNSSEC key rollovers.
+type RolloverProcessor interface {
+	ProcessRollovers(ctx context.Context) error
+}
+
 // SchedulerConfig configures the signature freshness scheduler.
 type SchedulerConfig struct {
 	// CheckInterval is how often to check for expiring signatures (default: 1 hour)
@@ -77,13 +82,14 @@ func DefaultSchedulerConfig() SchedulerConfig {
 
 // Scheduler manages signature freshness checks and automatic re-signing.
 type Scheduler struct {
-	config  SchedulerConfig
-	lister  ZoneLister
-	signer  Signer
-	clock   Clock
-	ticker  Ticker
-	metrics SchedulerMetrics
-	logger  *zap.Logger
+	config   SchedulerConfig
+	lister   ZoneLister
+	signer   Signer
+	clock    Clock
+	ticker   Ticker
+	metrics  SchedulerMetrics
+	logger   *zap.Logger
+	rollover RolloverProcessor
 
 	// Per-zone backoff tracking
 	backoffMu sync.Mutex
@@ -123,6 +129,11 @@ func NewScheduler(
 		logger:  logger,
 		backoff: make(map[string]*backoffState),
 	}
+}
+
+// SetRolloverProcessor attaches scheduled key rollover processing.
+func (s *Scheduler) SetRolloverProcessor(p RolloverProcessor) {
+	s.rollover = p
 }
 
 // Start starts the scheduler background loop.
@@ -167,6 +178,12 @@ func (s *Scheduler) run(ctx context.Context) {
 	s.metrics.SetLastRun(now)
 
 	s.logger.Debug("Scheduler run starting")
+
+	if s.rollover != nil {
+		if err := s.rollover.ProcessRollovers(ctx); err != nil {
+			s.logger.Error("DNSSEC rollover processing failed", zap.Error(err))
+		}
+	}
 
 	// List all zones
 	zones, err := s.lister.ListZones(ctx, backend.ListOptions{})

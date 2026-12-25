@@ -171,6 +171,12 @@ func runServe(cmd *cobra.Command, args []string) error {
 			signerOptionsFromConfig(cfg.DNSSEC),
 		)
 		signingService.SetMaxArtifactsPerZone(cfg.Storage.MaxVersionsPerZone)
+		signingService.SetRolloverPolicy(cfg.DNSSEC.RolloverEnabled, dnssec.RolloverPolicy{
+			PublishWait: cfg.DNSSEC.RolloverPublishWait,
+			RetireWait:  cfg.DNSSEC.RolloverRetireWait,
+			ZSKInterval: cfg.DNSSEC.ZSKRolloverInterval,
+			KSKInterval: cfg.DNSSEC.KSKRolloverInterval,
+		})
 		logger.Info("DNSSEC signing service initialized")
 
 		// Initialize scheduler if enabled
@@ -200,6 +206,9 @@ func runServe(cmd *cobra.Command, args []string) error {
 				metrics,
 				logger,
 			)
+			if cfg.DNSSEC.RolloverEnabled {
+				scheduler.SetRolloverProcessor(signingService)
+			}
 
 			// Only one controller runs the signature freshness scheduler at a
 			// time. The standby takes over when the leader exits or crashes.
