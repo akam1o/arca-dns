@@ -178,6 +178,12 @@ func runDaemon(cmd *cobra.Command, args []string) error {
 		if err := unboundCtrl.EnsureEDNSBufferSize(); err != nil {
 			return fmt.Errorf("failed to validate unbound EDNS buffer size: %w", err)
 		}
+		if err := unboundCtrl.EnsureStubZoneDirectory(); err != nil {
+			return fmt.Errorf("failed to prepare unbound stub-zone directory: %w", err)
+		}
+		if err := unboundCtrl.ValidateRuntimeSettings(); err != nil {
+			return fmt.Errorf("failed to validate unbound runtime settings: %w", err)
+		}
 		resolver = unbound.NewAdapter(unboundCtrl)
 		logger.Info("Resolver initialized", zap.String("type", resolver.Type()))
 	} else {

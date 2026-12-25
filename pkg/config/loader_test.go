@@ -3050,6 +3050,20 @@ func TestValidateAgentConfig_InvalidUnboundStubZoneConfig(t *testing.T) {
 			},
 			want: "unbound.stub_zone.nsd_port",
 		},
+		{
+			name: "relative stub-zone directory",
+			mutate: func(cfg *AgentConfig) {
+				cfg.Unbound.StubZoneConfig.Directory = "etc/unbound/arca-dns"
+			},
+			want: "unbound.stub_zone.directory",
+		},
+		{
+			name: "stub-zone directory with newline",
+			mutate: func(cfg *AgentConfig) {
+				cfg.Unbound.StubZoneConfig.Directory = "/etc/unbound/arca-dns\nserver:"
+			},
+			want: "unbound.stub_zone.directory",
+		},
 	}
 
 	for _, tc := range tests {

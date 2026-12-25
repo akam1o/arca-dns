@@ -645,6 +645,11 @@ server:
 
 ### Unbound Tuning
 
+Keep `do-not-query-localhost: no`, `edns-buffer-size: 1232` and the generated
+stub-zone include configured as described in
+[NSD + Unbound cache setup](deployment.md#nsd--unbound-cache-setup). Tune caches
+after those correctness settings:
+
 ```bash
 # /etc/unbound/unbound.conf
 server:

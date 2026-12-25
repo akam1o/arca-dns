@@ -334,6 +334,67 @@ If DNSTap is enabled, keep `dnstap.socket_mode` at `0660` and either set
 primary group. The packaged agent runs with primary group `arca-dns`, so adding
 the DNS daemon user to `arca-dns` is the default packaged layout.
 
+### NSD + Unbound cache setup
+
+When `unbound.enabled` is true, the agent manages Unbound as a caching resolver
+in front of the local authoritative NSD. Run NSD on a local port such as 5353
+and Unbound on 53, then configure the required directives in
+`/etc/unbound/unbound.conf` (or an included file):
+
+```conf
+server:
+    interface: 127.0.0.1
+    port: 53
+    access-control: 127.0.0.0/8 allow
+    # Required when unbound.stub_zone.nsd_address is loopback.
+    do-not-query-localhost: no
+    edns-buffer-size: 1232
+
+# Load the agent-generated stub-zone files. The directory is configurable with
+# unbound.stub_zone.directory; it defaults to <config_path dir>/arca-dns.
+include-toplevel: "/etc/unbound/arca-dns/*.conf"
+
+remote-control:
+    control-enable: yes
+    control-interface: /run/unbound.ctl
+```
+
+For NSD, listen on `127.0.0.1@5353`, include the agent-managed zone file, and
+match the agent configuration:
+
+```conf
+server:
+    ip-address: 127.0.0.1@5353
+include: "/etc/nsd/arca-dns-zones.conf"
+```
+
+```yaml
+unbound:
+  enabled: true
+  config_path: "/etc/unbound/unbound.conf"
+  stub_zone:
+    directory: "/etc/unbound/arca-dns"
+    nsd_address: "127.0.0.1"
+    nsd_port: 5353
+health:
+  nsd_server: "127.0.0.1:5353"
+  unbound_server: "127.0.0.1:53"
+```
+
+Create the directory once before reloading Unbound
+(`install -d -m 0755 /etc/unbound/arca-dns`); the agent also creates it at
+startup when missing. On each zone apply, the agent writes
+`stub-zone-<zone>.conf` with a
+`local-zone: "<zone>" transparent`, `domain-insecure: "<zone>"` and
+`stub-zone` pointing at NSD, validates the config, reloads Unbound and flushes
+that zone's cache. `domain-insecure` prevents validation failures for locally
+served or undelegated zones; signed RRSIGs are still returned to clients.
+Startup validates the effective `edns-buffer-size` (must be 1232) and, for a
+loopback NSD target, `do-not-query-localhost: no` via `unbound-checkconf -o`.
+On SELinux hosts, ensure the generated directory has the normal Unbound config
+context (for example `restorecon -R /etc/unbound/arca-dns` if needed). The
+directory must be readable by the Unbound service user.
+
 FRR is the routing backend. Keep the peer, export filters and BFD profile in
 `/etc/frr/frr.conf`; leave managed `network` statements absent at boot. See the
 [agent example](../configs/agent.example.yaml) and the

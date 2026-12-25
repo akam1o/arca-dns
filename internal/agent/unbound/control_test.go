@@ -190,9 +190,12 @@ func TestController_GenerateStubZoneConfig(t *testing.T) {
 		"example.com.",
 		"127.0.0.1",
 		"5353",
+		"local-zone:",
+		"domain-insecure:",
 		"stub-zone:",
 		"name:",
 		"stub-addr:",
+		"stub-prime: no",
 	}
 
 	for _, expected := range expectedStrings {
@@ -299,7 +302,7 @@ func TestController_DeleteStubZoneConfig(t *testing.T) {
 	}
 
 	ctrl := NewController(cfg, logger)
-	stubPath := filepath.Join(tmpDir, "stub-zone-example.com.conf")
+	stubPath := filepath.Join(tmpDir, "arca-dns", "stub-zone-example.com.conf")
 
 	if err := ctrl.UpdateStubZoneConfig("example.com."); err != nil {
 		t.Fatalf("UpdateStubZoneConfig failed: %v", err)
@@ -336,7 +339,7 @@ func TestController_UpdateStubZoneConfigCreatesConfigDirectory(t *testing.T) {
 		t.Fatalf("UpdateStubZoneConfig failed: %v", err)
 	}
 
-	stubPath := filepath.Join(filepath.Dir(configPath), "stub-zone-example.com.conf")
+	stubPath := filepath.Join(filepath.Dir(configPath), "arca-dns", "stub-zone-example.com.conf")
 	if _, err := os.Stat(stubPath); err != nil {
 		t.Fatalf("expected stub-zone file to exist: %v", err)
 	}
@@ -358,8 +361,9 @@ func TestController_UpdateStubZoneConfigRejectsSymlinkedConfigDirectory(t *testi
 
 	ctrl := NewController(config.UnboundConfig{
 		Enabled:    true,
-		ConfigPath: filepath.Join(configDir, "unbound.conf"),
+		ConfigPath: filepath.Join(tmpDir, "unbound.conf"),
 		StubZoneConfig: config.StubZoneConfig{
+			Directory:  configDir,
 			NSDAddress: "127.0.0.1",
 			NSDPort:    5353,
 		},
@@ -388,7 +392,10 @@ func TestController_UpdateStubZoneConfigDoesNotFollowPredictableTempSymlink(t *t
 		},
 	}, zap.NewNop())
 
-	stubPath := filepath.Join(tmpDir, "stub-zone-example.com.conf")
+	stubPath := filepath.Join(tmpDir, "arca-dns", "stub-zone-example.com.conf")
+	if err := os.MkdirAll(filepath.Dir(stubPath), 0755); err != nil {
+		t.Fatalf("failed to create stub-zone directory: %v", err)
+	}
 	sentinelPath := filepath.Join(tmpDir, "sentinel")
 	sentinel := []byte("keep")
 	if err := os.WriteFile(sentinelPath, sentinel, 0600); err != nil {
@@ -434,8 +441,9 @@ func TestController_DeleteStubZoneConfigRejectsSymlinkedConfigDirectory(t *testi
 	}
 
 	ctrl := NewController(config.UnboundConfig{
-		Enabled:    true,
-		ConfigPath: filepath.Join(configDir, "unbound.conf"),
+		Enabled:        true,
+		ConfigPath:     filepath.Join(tmpDir, "unbound.conf"),
+		StubZoneConfig: config.StubZoneConfig{Directory: configDir},
 	}, zap.NewNop())
 
 	err := ctrl.DeleteStubZoneConfig("example.com.")
@@ -461,7 +469,10 @@ func TestController_UpdateStubZoneConfigCleansTempFileWhenRenameFails(t *testing
 		},
 	}, zap.NewNop())
 
-	stubPath := filepath.Join(tmpDir, "stub-zone-example.com.conf")
+	if err := os.MkdirAll(filepath.Join(tmpDir, "arca-dns"), 0755); err != nil {
+		t.Fatalf("failed to create stub-zone directory: %v", err)
+	}
+	stubPath := filepath.Join(tmpDir, "arca-dns", "stub-zone-example.com.conf")
 	if err := os.Mkdir(stubPath, 0755); err != nil {
 		t.Fatalf("failed to create rename-blocking directory: %v", err)
 	}
@@ -473,7 +484,7 @@ func TestController_UpdateStubZoneConfigCleansTempFileWhenRenameFails(t *testing
 	if _, statErr := os.Stat(stubPath + ".tmp"); !os.IsNotExist(statErr) {
 		t.Fatalf("expected temp stub-zone file to be removed, got err=%v", statErr)
 	}
-	tempPattern := filepath.Join(tmpDir, "."+filepath.Base(stubPath)+".*.tmp")
+	tempPattern := filepath.Join(filepath.Dir(stubPath), "."+filepath.Base(stubPath)+".*.tmp")
 	matches, globErr := filepath.Glob(tempPattern)
 	if globErr != nil {
 		t.Fatalf("temp stub-zone glob failed: %v", globErr)
@@ -558,4 +569,64 @@ func isTimeoutError(err error) bool {
 	return errStr == "signal: killed" ||
 		errStr == "context deadline exceeded" ||
 		(len(errStr) > 25 && errStr[:25] == "unbound-control reload fa")
+}
+
+func TestController_ValidateRuntimeSettings(t *testing.T) {
+	tmpDir := t.TempDir()
+	checkconf := filepath.Join(tmpDir, "unbound-checkconf")
+	script := `#!/bin/sh
+if [ "$1" = "-o" ] && [ "$2" = "edns-buffer-size" ]; then
+  echo "${TEST_EDNS:-1232}"
+  exit 0
+fi
+if [ "$1" = "-o" ] && [ "$2" = "do-not-query-localhost" ]; then
+  echo "${TEST_LOCALHOST:-no}"
+  exit 0
+fi
+exit 1
+`
+	if err := os.WriteFile(checkconf, []byte(script), 0755); err != nil {
+		t.Fatal(err)
+	}
+	cfg := config.UnboundConfig{
+		Enabled:       true,
+		ConfigPath:    filepath.Join(tmpDir, "unbound.conf"),
+		CheckconfPath: checkconf,
+		StubZoneConfig: config.StubZoneConfig{
+			NSDAddress: "127.0.0.1",
+			NSDPort:    5353,
+		},
+	}
+	t.Setenv("TEST_EDNS", "1232")
+	t.Setenv("TEST_LOCALHOST", "no")
+	if err := NewController(cfg, zap.NewNop()).ValidateRuntimeSettings(); err != nil {
+		t.Fatalf("expected valid runtime settings: %v", err)
+	}
+	t.Setenv("TEST_EDNS", "4096")
+	if err := NewController(cfg, zap.NewNop()).ValidateRuntimeSettings(); err == nil || !strings.Contains(err.Error(), "edns-buffer-size") {
+		t.Fatalf("expected edns-buffer-size error, got %v", err)
+	}
+	t.Setenv("TEST_EDNS", "1232")
+	t.Setenv("TEST_LOCALHOST", "yes")
+	if err := NewController(cfg, zap.NewNop()).ValidateRuntimeSettings(); err == nil || !strings.Contains(err.Error(), "do-not-query-localhost") {
+		t.Fatalf("expected do-not-query-localhost error, got %v", err)
+	}
+	cfg.StubZoneConfig.NSDAddress = "192.0.2.53"
+	if err := NewController(cfg, zap.NewNop()).ValidateRuntimeSettings(); err != nil {
+		t.Fatalf("non-loopback stub target should not require localhost override: %v", err)
+	}
+}
+
+func TestController_GenerateStubZoneConfigCustomDirectoryValidation(t *testing.T) {
+	ctrl := NewController(config.UnboundConfig{
+		Enabled: true,
+		StubZoneConfig: config.StubZoneConfig{
+			Directory:  "relative/arca-dns",
+			NSDAddress: "127.0.0.1",
+			NSDPort:    5353,
+		},
+	}, zap.NewNop())
+	if _, err := ctrl.GenerateStubZoneConfig("example.com."); err == nil || !strings.Contains(err.Error(), "unbound.stub_zone.directory") {
+		t.Fatalf("expected relative directory error, got %v", err)
+	}
 }

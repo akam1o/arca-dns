@@ -105,9 +105,9 @@ User → REST API → Validation → Backend Storage
    - アダプタ経由で `AuthoritativeServer` プラグインインターフェイスを実装
 
 4. **Unbound オーケストレーション**（`internal/agent/unbound/`）
-   - recursive resolver（Unbound）の制御
-   - ローカル NSD 向け stub-zone 設定
-   - EDNS バッファサイズの強制（ECMP 安全のため 1232）
+   - キャッシュ用 recursive resolver（Unbound）の制御
+   - ローカル NSD 向けゾーン別 stub-zone ファイルと、ゾーン変更時の設定検証・reload・キャッシュ flush
+   - 起動時の実効 EDNS バッファサイズ（1232）と loopback 宛先許可の検証
    - アダプタ経由で `Resolver` プラグインインターフェイスを実装
 
 5. **FRR BGP 制御**（`internal/agent/frr/`、`internal/agent/routing/`）

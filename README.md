@@ -211,6 +211,10 @@ unbound:
   enabled: true
   config_path: "/etc/unbound/unbound.conf"
   edns_buffer_size: 1232  # ECMP fragment prevention
+  stub_zone:
+    directory: "/etc/unbound/arca-dns" # include-toplevel "/etc/unbound/arca-dns/*.conf"
+    nsd_address: "127.0.0.1"
+    nsd_port: 5353
 
 routing:
   backend: frr
@@ -236,6 +240,11 @@ health:
   test_zone: "example.com."
   test_record: "www"
 ```
+
+When Unbound caching is enabled, NSD listens on `127.0.0.1@5353` and Unbound on
+53. Set `server.do-not-query-localhost: no` and
+`include-toplevel: "/etc/unbound/arca-dns/*.conf"` in `unbound.conf`; see
+[NSD + Unbound cache setup](docs/deployment.md#nsd--unbound-cache-setup).
 
 ### Local Build / Run (dev)
 

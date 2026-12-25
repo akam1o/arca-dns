@@ -67,6 +67,12 @@ unbound:
   checkconf_path: "/usr/sbin/unbound-checkconf"
   edns_buffer_size: 1232
   stub_zone:
+    # Per-zone stub files are written here as stub-zone-<zone>.conf.
+    # Include them from unbound.conf with:
+    #   include-toplevel: "/etc/unbound/arca-dns/*.conf"
+    # and set server.do-not-query-localhost: no when nsd_address is loopback.
+    # When omitted, <config_path dir>/arca-dns is used.
+    directory: "/etc/unbound/arca-dns"
     nsd_address: "127.0.0.1"
     nsd_port: 5353
   reload_timeout: "10s"

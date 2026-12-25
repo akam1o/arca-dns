@@ -207,6 +207,10 @@ unbound:
   enabled: true
   config_path: "/etc/unbound/unbound.conf"
   edns_buffer_size: 1232  # ECMP によるフラグメントを抑制
+  stub_zone:
+    directory: "/etc/unbound/arca-dns" # include-toplevel "/etc/unbound/arca-dns/*.conf"
+    nsd_address: "127.0.0.1"
+    nsd_port: 5353
 
 routing:
   backend: frr
@@ -232,6 +236,12 @@ health:
   test_zone: "example.com."
   test_record: "www"
 ```
+
+Unbound キャッシュを有効にする場合、NSD は `127.0.0.1@5353`、Unbound は 53 で
+待ち受けます。`unbound.conf` に `server.do-not-query-localhost: no` と
+`include-toplevel: "/etc/unbound/arca-dns/*.conf"` を設定してください。詳細は
+[NSD + Unbound キャッシュ構成](docs/deployment.ja.md#nsd--unbound-キャッシュ構成)を
+参照してください。
 
 ### ローカルでのビルド/実行（dev）
 

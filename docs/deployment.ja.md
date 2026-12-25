@@ -329,6 +329,65 @@ primary group を使ってください。パッケージ版 agent は primary gr
 `arca-dns` で起動するため、DNS daemon user を `arca-dns` group に追加する
 構成を標準とします。
 
+### NSD + Unbound キャッシュ構成
+
+`unbound.enabled` を true にすると、agent はローカル権威 NSD の前段にキャッシュ用
+Unbound を構成します。NSD を 5353 などのローカルポート、Unbound を 53 で待ち受け、
+`/etc/unbound/unbound.conf`（または include 先）に必要な設定を追加します。
+
+```conf
+server:
+    interface: 127.0.0.1
+    port: 53
+    access-control: 127.0.0.0/8 allow
+    # unbound.stub_zone.nsd_address が loopback の場合は必須。
+    do-not-query-localhost: no
+    edns-buffer-size: 1232
+
+# agent が生成する stub-zone ファイルを読み込む。
+# ディレクトリは unbound.stub_zone.directory で変更可能（未指定時は
+# <config_path のディレクトリ>/arca-dns）。
+include-toplevel: "/etc/unbound/arca-dns/*.conf"
+
+remote-control:
+    control-enable: yes
+    control-interface: /run/unbound.ctl
+```
+
+NSD は `127.0.0.1@5353` で待ち受け、agent 管理の zone ファイルを include し、
+agent 側の設定とポートを揃えます。
+
+```conf
+server:
+    ip-address: 127.0.0.1@5353
+include: "/etc/nsd/arca-dns-zones.conf"
+```
+
+```yaml
+unbound:
+  enabled: true
+  config_path: "/etc/unbound/unbound.conf"
+  stub_zone:
+    directory: "/etc/unbound/arca-dns"
+    nsd_address: "127.0.0.1"
+    nsd_port: 5353
+health:
+  nsd_server: "127.0.0.1:5353"
+  unbound_server: "127.0.0.1:53"
+```
+
+Unbound を reload する前に一度ディレクトリを作成してください
+（`install -d -m 0755 /etc/unbound/arca-dns`）。agent も起動時に無ければ作成します。
+ゾーン適用時に agent は `stub-zone-<zone>.conf` を書き出し、`local-zone` の
+`transparent`、`domain-insecure`、NSD を指す `stub-zone` を含めて設定検証・
+Unbound の reload・対象ゾーンのキャッシュ flush を行います。`domain-insecure` は
+ローカル配信や未委任ゾーンでの検証失敗を防ぎ、RRSIG 自体はクライアントへ返します。
+起動時に `unbound-checkconf -o` で実効 `edns-buffer-size`（1232）と、loopback の
+NSD 宛先では `do-not-query-localhost: no` を検証します。SELinux 環境では生成
+ディレクトリが Unbound 設定の通常コンテキストになるよう
+`restorecon -R /etc/unbound/arca-dns` などを必要に応じて実行してください。
+ディレクトリは Unbound サービスユーザーから読める必要があります。
+
 FRR が経路制御 backend です。peer、export filter、BFD profile は `/etc/frr/frr.conf` に置き、起動時設定には agent 管理の `network` statement を入れません。設定例は [agent 設定例](../configs/agent.example.yaml)と[1.0 以前からの移行ガイド](production-readiness.ja.md#10-以前の-bird-移行と切り戻し)を参照してください。
 
 ```yaml

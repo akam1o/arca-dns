@@ -641,6 +641,10 @@ server:
 
 ### Unbound チューニング
 
+`do-not-query-localhost: no`、`edns-buffer-size: 1232`、生成 stub-zone の
+include 設定を[NSD + Unbound キャッシュ構成](deployment.ja.md#nsd--unbound-キャッシュ構成)に
+従って維持してください。キャッシュの調整はその後に適用します。
+
 ```bash
 # /etc/unbound/unbound.conf
 server:

@@ -652,3 +652,35 @@ legacy BIRD YAML to `arca-dns-agent check-config` failed with
 the upgrade guard rejects unmigrated configurations. Replaying the Ansible
 playbook with the same candidate packages and FRR management reported
 `changed=0` on both hosts.
+
+### Unbound cache configuration verification
+
+While reviewing the NSD + Unbound cache setup we enabled Unbound on
+`arca-v10-deb` (Debian 13, NSD 127.0.0.1:5353, Unbound 127.0.0.1:53) with a
+`1.0.1-next` snapshot built from the fix branch. The test found and
+fixed four configuration gaps:
+
+- generated stub-zone files were written next to `unbound.conf` but not
+  included by the distribution defaults; they now live in a dedicated
+  directory (`unbound.stub_zone.directory`, default `<config_dir>/arca-dns`)
+  and are included with `include-toplevel: "/etc/unbound/arca-dns/*.conf"`;
+- Debian AppArmor denies directory listing of `/etc/unbound` for wildcard
+  includes, so the dedicated subdirectory is also required on that platform;
+- `do-not-query-localhost: no` is required for a loopback `stub-addr`;
+- generated stub files now add `local-zone: "<zone>" transparent` and
+  `domain-insecure: "<zone>"` so built-in local zones such as `test.` and
+  undelegated local zones do not return NXDOMAIN/SERVFAIL, plus explicit
+  `stub-prime: no`.
+
+The agent validates effective `edns-buffer-size: 1232` and (for loopback NSD)
+`do-not-query-localhost: no` with `unbound-checkconf -o` at startup. After
+applying the configuration, all three `lab.test.`/`v4.test.`/`v6.test.` stub
+files were generated, `/status` reported `dns_healthy: true` including the
+full-path check through Unbound, `/ready` returned 200, and repeated queries
+to Unbound incremented `total.num.cachehits` (16 -> 17). Updating
+`www.lab.test. A` from `192.0.2.80` to `192.0.2.81` through the controller API
+made the new value visible through Unbound within about 2.5 seconds; reverting
+the record restored `192.0.2.80` within the same interval, confirming
+`flush_zone` after reload. On `arca-v10-rpm` (AlmaLinux 10.3, SELinux
+enforcing) the same generated stub file and include layout was accepted by
+`unbound-checkconf` and served `192.0.2.80` from NSD on 127.0.0.1:53.

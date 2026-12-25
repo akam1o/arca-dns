@@ -474,6 +474,10 @@ type UnboundConfig struct {
 
 // StubZoneConfig configures Unbound's stub-zone for NSD.
 type StubZoneConfig struct {
+	// Directory holds generated per-zone stub-zone files. When empty, the
+	// controller uses <config_path dir>/arca-dns.
+	Directory string `mapstructure:"directory"`
+
 	// NSDAddress is the address of the local NSD instance
 	NSDAddress string `mapstructure:"nsd_address"`
 
@@ -484,6 +488,18 @@ type StubZoneConfig struct {
 // Validate validates the Unbound stub-zone target rendered into generated
 // configuration snippets.
 func (c StubZoneConfig) Validate() error {
+	if c.Directory != "" {
+		trimmed := strings.TrimSpace(c.Directory)
+		if trimmed == "" || trimmed != c.Directory {
+			return fmt.Errorf("invalid unbound.stub_zone.directory: must not contain surrounding whitespace")
+		}
+		if strings.ContainsFunc(c.Directory, unsafeStubZoneAddressChar) {
+			return fmt.Errorf("invalid unbound.stub_zone.directory: contains unsafe characters")
+		}
+		if !filepath.IsAbs(c.Directory) {
+			return fmt.Errorf("invalid unbound.stub_zone.directory: must be an absolute path")
+		}
+	}
 	address := strings.TrimSpace(c.NSDAddress)
 	if address == "" {
 		return fmt.Errorf("invalid unbound.stub_zone.nsd_address: empty")

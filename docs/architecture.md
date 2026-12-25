@@ -105,9 +105,9 @@ User → REST API → Validation → Backend Storage
    - Implements `AuthoritativeServer` plugin interface via adapter
 
 4. **Unbound Controller** (`internal/agent/unbound/`)
-   - Recursive DNS resolver orchestration
-   - Stub-zone configuration for local NSD
-   - EDNS buffer size enforcement (1232 for ECMP safety)
+   - Recursive caching resolver orchestration
+   - Per-zone stub-zone files for local NSD, with config validation, reload and cache flush on zone changes
+   - Startup validation of effective EDNS buffer size (1232) and loopback query permission
    - Implements `Resolver` plugin interface via adapter
 
 5. **FRR BGP Control** (`internal/agent/frr/` and `internal/agent/routing/`)
