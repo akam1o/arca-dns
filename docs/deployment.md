@@ -318,7 +318,7 @@ Set at least:
 - `controller.api_key`: raw API key
 - `controller.allow_plaintext_api_key`: set `true` only when intentionally using a trusted non-loopback HTTP transport with an API key
 - `nsd.enabled`, `nsd.zone_directory`, `nsd.control_path`
-- `unbound.enabled`, `unbound.control_path`
+- `unbound.enabled` (true by default), `unbound.control_path`
 - `routing.backend` (`frr`), `routing.enabled`, `routing.local_as`,
   `routing.socket_path`, `routing.prefix_policies`
 - `health.nsd_server`, `health.unbound_server`, `health.test_zone`, `health.test_record`
@@ -336,10 +336,11 @@ the DNS daemon user to `arca-dns` is the default packaged layout.
 
 ### NSD + Unbound cache setup
 
-When `unbound.enabled` is true, the agent manages Unbound as a caching resolver
-in front of the local authoritative NSD. Run NSD on a local port such as 5353
-and Unbound on 53, then configure the required directives in
-`/etc/unbound/unbound.conf` (or an included file):
+The agent enables NSD and Unbound by default (`nsd.enabled: true`,
+`unbound.enabled: true`): NSD serves the signed zones authoritatively and
+Unbound provides the high-throughput recursive cache in front of it. Run NSD
+on a local port such as 5353 and Unbound on 53, then configure the required
+directives in `/etc/unbound/unbound.conf` (or an included file):
 
 ```conf
 server:

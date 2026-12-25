@@ -18,7 +18,7 @@ arca-dns is designed for large-scale DNS deployments with the following features
 - **BGP Anycast + ECMP**: Horizontal scaling with equal-cost multi-path routing
 - **DNSSEC**: Central signing with scheduled key rollover, chain verification and key management
 - **Pluggable Backends**: SQLite (default), PostgreSQL, MySQL, Git, or etcd for zone storage
-- **High Performance**: Designed for high-throughput deployments
+- **High Performance**: NSD authoritative serving plus an Unbound recursive cache layer (enabled by default) for high-throughput deployments
 - **Observability**: DNSTap binary logging and Prometheus metrics
 
 ## Architecture
@@ -31,6 +31,7 @@ arca-dns is designed for large-scale DNS deployments with the following features
 
 ### Data Plane: `arca-dns-agent`
 - Zone synchronization from controller
+- Default two-tier DNS architecture: authoritative NSD behind a caching Unbound resolver
 - DNS server orchestration via plugin interfaces (NSD, Unbound)
 - Health-based BGP route control via FRR
 - DNSTap logging and Prometheus metrics

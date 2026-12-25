@@ -141,3 +141,20 @@ func assertContainsAll(t *testing.T, name string, got string, want []string) {
 		}
 	}
 }
+
+func TestAgentExampleEnablesTwoTierDNSCacheByDefault(t *testing.T) {
+	var cfg struct {
+		NSD struct {
+			Enabled bool `yaml:"enabled"`
+		} `yaml:"nsd"`
+		Unbound struct {
+			Enabled bool `yaml:"enabled"`
+		} `yaml:"unbound"`
+	}
+	if err := yaml.Unmarshal([]byte(readFixture(t, "..", "configs", "agent.example.yaml")), &cfg); err != nil {
+		t.Fatal(err)
+	}
+	if !cfg.NSD.Enabled || !cfg.Unbound.Enabled {
+		t.Fatalf("expected NSD and Unbound enabled by default: nsd=%v unbound=%v", cfg.NSD.Enabled, cfg.Unbound.Enabled)
+	}
+}

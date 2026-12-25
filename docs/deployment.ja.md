@@ -313,7 +313,7 @@ sudo dnf install frr nsd unbound arca-dns
 - `controller.api_key`: 生の API キー
 - `controller.allow_plaintext_api_key`: 信頼済みの loopback 以外の HTTP transport で API キーを使う場合だけ `true`
 - `nsd.enabled`, `nsd.zone_directory`, `nsd.control_path`
-- `unbound.enabled`, `unbound.control_path`
+- `unbound.enabled`（既定 true）、`unbound.control_path`
 - `routing.backend`（`frr`）、`routing.enabled`、`routing.local_as`、`routing.socket_path`、`routing.prefix_policies`
 - `health.nsd_server`, `health.unbound_server`, `health.test_zone`, `health.test_record`
 
@@ -331,9 +331,11 @@ primary group を使ってください。パッケージ版 agent は primary gr
 
 ### NSD + Unbound キャッシュ構成
 
-`unbound.enabled` を true にすると、agent はローカル権威 NSD の前段にキャッシュ用
-Unbound を構成します。NSD を 5353 などのローカルポート、Unbound を 53 で待ち受け、
-`/etc/unbound/unbound.conf`（または include 先）に必要な設定を追加します。
+agent は既定で NSD と Unbound を有効にします（`nsd.enabled: true`、
+`unbound.enabled: true`）。NSD が署名済みゾーンを権威配信し、Unbound がその前段で
+高スループットなキャッシュを担う2段構成です。NSD を 5353 などのローカルポート、
+Unbound を 53 で待ち受け、`/etc/unbound/unbound.conf`（または include 先）に
+必要な設定を追加します。
 
 ```conf
 server:

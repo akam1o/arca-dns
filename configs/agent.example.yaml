@@ -50,7 +50,7 @@ health:
   test_record: "www"
 
 nsd:
-  enabled: false
+  enabled: true
   config_path: "/etc/nsd/nsd.conf"
   # The agent writes managed zone stanzas here. Include this file from nsd.conf:
   #   include: "/etc/nsd/arca-dns-zones.conf"
@@ -61,7 +61,7 @@ nsd:
   reload_timeout: "10s"
 
 unbound:
-  enabled: false
+  enabled: true
   config_path: "/etc/unbound/unbound.conf"
   control_path: "/usr/sbin/unbound-control"
   checkconf_path: "/usr/sbin/unbound-checkconf"
