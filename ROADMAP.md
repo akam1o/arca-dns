@@ -8,24 +8,24 @@ Each site initiates outbound HTTPS connections for synchronization. Local DNS
 checks and verified data determine whether the site can continue advertising
 routes during a controller outage.
 
-## Shipped in [v0.12.0](https://github.com/akam1o/arca-dns/releases/tag/v0.12.0)
+## Shipped in [v1.0.0](https://github.com/akam1o/arca-dns/releases/tag/v1.0.0)
 
-- **Scheduled DNSSEC key rollover:** zones can roll ZSK and KSK on a schedule
-  with a durable `rollover.json` state machine, double signatures from the
-  published key set, a KSK `await_ds` confirmation gate and automatic old-key
-  cleanup. Only the leader-elected scheduler advances rollovers, and a persisted
-  `needs_resign` flag lets a restarted or failed-over controller re-sign and
-  resume an interrupted transition. See the [upgrade notes](README.md#upgrading-to-0120)
-  and the [DNSSEC guide](docs/dnssec.md).
-- **Chain-of-trust verification:** `dnssec verify-zone` validates parent DS
-  records through the DNSKEY RRset and every signed RRset, including zones
-  publishing two KSKs during rollover. The CLI also exposes rollover status,
-  start, DS confirmation and per-key DS export.
-- **Reproducible capacity measurements:** `deployments/loadtest/` provides
-  dependency-free DNS query load and signed-update propagation tools. The lab
-  published zone/record counts, QPS, latency percentiles, resource use and
-  per-agent propagation times in the
-  [v0.12 lab results](deployments/lab/README.md#v0120-dnssec-rollover-chain-verification-and-load-lab).
+- **BIRD retirement and FRR-only routing:** the deprecated BIRD backend was
+  removed. Agents reject legacy `bird` configuration, packages depend on FRR,
+  and `guard-routes`, Ansible and Kubernetes manifests use FRR only. The
+  `bird_config` status field and BIRD configuration metrics were removed.
+  See the [upgrade notes](README.md#upgrading-to-100) and the
+  [pre-1.0 migration and rollback guide](docs/production-readiness.md#pre-10-bird-migration-and-rollback).
+- **FRR outage validation:** independent `bgpd`, `bfdd` and `zebra` SIGKILL
+  recovery was verified on Debian 13 (FRR 10.3) and AlmaLinux 10.3 (FRR 10.6.1,
+  SELinux enforcing) with receiver IPv4/IPv6 withdrawal and local DNS
+  continuity.
+- **Production readiness matrix and migration:** the supported OS, routing
+  daemon and deployment matrix is published in the
+  [production-readiness guide](docs/production-readiness.md), together with
+  tested BIRD-to-FRR migration/rollback steps, offline reboot and
+  corrupt-checkpoint recovery, Ansible zero-change replay and a recommended
+  operator acceptance checklist for physical hardware.
 
 ### Validation coverage
 
@@ -42,21 +42,3 @@ routes during a controller outage.
 | BIRD removal (v1.0.0) | Candidate agent rejected legacy BIRD YAML, kept FRR IPv4/IPv6 BFD routing and DNS healthy, and removed `bird_config`/BIRD config metrics on Debian 13 and AlmaLinux 10.3 | |
 | [Two-node K3s lab](deployments/lab/README.md#v0100-routing-reliability-and-observability-lab) | Live FRR daemon restart and socket replacement recovery without Pod replacement; BFD loss and convergence with BIRD sites | |
 | Dual-stack Anycast / Monitoring / IPv6 | Dual-stack UDP/TCP Anycast, per-family withdrawal, BFD loss/convergence; live alerts and promtool tests; end-to-end IPv6 DNS | |
-
-## Proposed milestones
-
-Versions indicate priorities. Dates and scope remain open.
-
-### v1.0.0 — Production readiness and BIRD retirement
-
-Remove BIRD after FRR passes the outage tests across supported deployment
-methods and the migration/rollback procedure is tested. FRR is the only routing
-backend in v1.0.0; legacy `bird` configuration is rejected and must be migrated
-before upgrading. Publish the supported OS, routing daemon and deployment
-matrix. Validate offline reboot and corrupt/missing state handling on the
-supported VM configurations, and repeat Ansible with zero changes.
-Physical-host hardware acceptance (NIC/driver/firmware/boot) is the operator's
-responsibility rather than a release gate. See the
-[production readiness and routing migration guide](docs/production-readiness.md)
-for the supported matrix, pre-1.0 migration/rollback procedure and recommended
-operator acceptance checklist.
