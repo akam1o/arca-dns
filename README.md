@@ -8,112 +8,7 @@ English | [日本語](README.ja.md)
 
 arca-dns is a high-availability, scalable authoritative DNS system with BGP Anycast + ECMP and a split control/data plane architecture.
 
-## Upgrading to 1.0.0
-
-BIRD support has been removed; FRR is the only routing backend.
-
-- Before upgrading an agent, migrate it to FRR using the
-  [pre-1.0 migration and rollback guide](docs/production-readiness.md#pre-10-bird-migration-and-rollback).
-  The v1.0.0 agent rejects the legacy `bird:` configuration block and
-  `routing.backend: bird`. Use `routing.backend: frr`, `routing.local_as`,
-  `routing.socket_path` and `routing.prefix_policies`.
-- Packages now depend on FRR instead of `bird`/`bird2`. Remove the legacy BIRD
-  package after confirming FRR survives a reboot and receiver convergence.
-- The `bird_config` field in `/status` and the
-  `arca_dns_agent_bird_config_*` Prometheus metrics were removed. Use the FRR
-  daemon, BGP peer and BFD metrics instead.
-- `guard-routes` and the Ansible role support FRR only; remove BIRD-specific
-  variables (`arca_bird_config`, `arca_bfd_interface`, `PROTOCOLS`) and use
-  `arca_frr_config` with `arca_routing_backend: frr`.
-- The Kubernetes `agent-bird` overlay was removed. Use the FRR agent manifests.
-
-## Upgrading to 0.12.0
-
-Existing single-controller and HA configurations need no changes; scheduled
-DNSSEC key rollover is opt-in and disabled by default.
-
-- To enable scheduled rollover, set `dnssec.rollover_enabled: true` with
-  `scheduler_enabled: true` and configure `rollover_publish_wait`,
-  `rollover_retire_wait`, `zsk_rollover_interval` and
-  `ksk_rollover_interval` (see `configs/controller.example.yaml`). The first
-  scheduler run records a baseline completion time for existing zones, so
-  enabling the option does not immediately rotate every zone.
-- Rollover state is stored in `<dnssec.key_directory>/<zone>/rollover.json`
-  next to `active.json` and the key files. Keep that directory shared and
-  writable on every controller; include `rollover.json` in backups. Only the
-  leader-elected scheduler advances rollovers and recovers interrupted ones.
-- KSK rollover pauses in `await_ds`. Export the new KSK DS with
-  `arca-dns-controller dnssec export-ds --zone <zone> --key-tag <tag>`, publish
-  it at the parent while retaining the old DS, then run
-  `arca-dns-controller dnssec rollover confirm-ds --zone <zone>` on any
-  controller sharing the key directory. Use `dnssec rollover status` to inspect
-  the phase and published key tags.
-- The new `arca-dns-controller dnssec verify-zone` command validates the chain
-  from parent DS records through the DNSKEY RRset and every signed RRset. See
-  the [DNSSEC guide](docs/dnssec.md) for the rollover phases and manual
-  recovery procedures.
-- Reproducible DNS query load and signed-update propagation tools are in
-  [`deployments/loadtest`](deployments/loadtest/README.md).
-
-## Upgrading to 0.11.0
-
-Single-controller configurations need no changes. To run two or more
-controllers against shared storage:
-
-- Use a shared database backend (`postgres`, `mysql` or `etcd`); SQLite files
-  are not a shared multi-writer database.
-- Mount `storage.artifact_directory` and `dnssec.key_directory` on shared
-  storage at the same paths on every controller. Provision the DNSSEC master
-  key before starting the controllers (or provide the same
-  `ARCA_DNS_DNSSEC_MASTER_KEY_B64`). Per-zone file locks serialize signing,
-  artifact publication and key generation.
-- When `api.assignment_dir` / `api.maintenance_dir` are enabled, share those
-  directories as well. Assignments, `.rollout`, `.nodes` node reports and
-  maintenance policies are file-locked and reloaded from disk. On NFS mounts
-  use `lookupcache=none,actimeo=0` (or equivalent) so updates are immediately
-  visible to every controller.
-- Use identical API keys, artifact signature keys and DNSSEC settings, keep
-  clocks synchronized, and place a load balancer or reverse proxy in front of
-  the controllers. Only the controller holding
-  `<dnssec.key_directory>/.scheduler-leader.lock` runs the signature freshness
-  scheduler; a standby takes over after failover.
-- Keep shared directories writable by the controller service (under
-  `/var/lib/arca-dns` or with a systemd `ReadWritePaths` override). See the
-  [HA guide](docs/api.md#controller-high-availability) for consistency details.
-
-## Upgrading to 0.10.0
-
-Routing configuration is unchanged. Upgrade the controller and agents normally.
-
-- Kubernetes edge agents must mount `/run/frr` as a directory instead of only
-  `/run/frr/bgpd.vty`, and include the FRR VTY group GID in
-  `supplementalGroups`. This lets the agent reconnect after `bgpd` recreates
-  its VTY socket and read `bgpd.vty`, `bfdd.vty` and `zebra.vty` for the new
-  daemon and peer metrics. Keep other files in `/run/frr` inaccessible to the
-  agent account.
-- Systemd agents now query the FRR VTY sockets in the directory of
-  `routing.socket_path` for metrics. Ensure the agent can traverse `/run/frr`
-  and access `bgpd.vty`, `bfdd.vty` and `zebra.vty` when using the published
-  Prometheus rules.
-- Historical note: BIRD agents restored their managed static protocols after a
-  BIRD restart. BIRD was removed in 1.0.0.
-- Optional monitoring assets are in
-  [`deployments/monitoring`](deployments/monitoring/README.md): Prometheus
-  rules, a Grafana dashboard and a scrape example.
-- While route state cannot be confirmed, `/status` reports
-  `bgp_control_status: "unknown"` and `bgp_announced: null`, and
-  `arca_dns_agent_bgp_routes_announced` is `-1`.
-
-## Upgrading to 0.9.0
-
-Routing remains opt-in.
-At 0.9.0, FRRouting (FRR) became the default for new deployments while
-existing `bird.enabled: true` configurations still selected BIRD. BIRD was
-later removed in 1.0.0; see the 1.0.0 notes above and the
-[pre-1.0 migration guide](docs/production-readiness.md#pre-10-bird-migration-and-rollback).
-FRR control uses the default VRF and dedicated runtime `network` statements.
-Never persist these statements in startup config or save running config while
-advertising.
+[Quick start](#quick-start) · [Documentation](#documentation) · [Upgrade guide](docs/upgrade.md)
 
 ## Overview
 
@@ -143,9 +38,34 @@ arca-dns is designed for large-scale DNS deployments with the following features
 
 ## Quick Start
 
-This project is operated as a split control/data plane:
-- **Control plane (controller)**: Kubernetes / Docker Compose / packages
-- **Data plane (agent)**: packages on edge nodes (recommended)
+Start the controller and MySQL with Docker Compose to test the management API. To serve DNS queries, [deploy an agent](docs/deployment.md) separately.
+
+Run from the repository root on a test host with Docker Compose v2, OpenSSL, awk and curl. The example publishes port 8080 on all interfaces, so restrict external access.
+
+```bash
+export ARCA_DNS_API_KEY="$(openssl rand -hex 32)"
+export ARCA_DNS_API_KEY_HASH="sha256:$(printf '%s' "$ARCA_DNS_API_KEY" | openssl dgst -sha256 | awk '{print $NF}')"
+export ARCA_DNS_AGENT_API_KEY="$(openssl rand -hex 32)"
+export ARCA_DNS_AGENT_API_KEY_HASH="sha256:$(printf '%s' "$ARCA_DNS_AGENT_API_KEY" | openssl dgst -sha256 | awk '{print $NF}')"
+export ARCA_DNS_DNSSEC_MASTER_KEY_B64="$(openssl rand -base64 32)"
+export ARCA_DNS_API_ARTIFACT_SIGNATURE_KEY="$(openssl rand -base64 32)"
+export ARCA_DNS_OBSERVABILITY_AUTH_TOKEN="$(openssl rand -base64 32)"
+
+docker compose -f deployments/compose/controller-mysql/docker-compose.yaml --project-directory . up -d
+```
+
+Once startup completes, check the API in the same shell. HTTP 200 from `/ready` confirms database connectivity.
+
+```bash
+curl -fsS http://localhost:8080/ready
+curl -fsS -H "X-API-Key: $ARCA_DNS_API_KEY" http://localhost:8080/api/v1/zones
+```
+
+Stop without deleting data volumes. Save the secrets securely and reuse them on restart. Losing the DNSSEC master key makes stored private keys unreadable.
+
+```bash
+docker compose -f deployments/compose/controller-mysql/docker-compose.yaml --project-directory . down
+```
 
 ## Deploy
 
@@ -162,20 +82,6 @@ The controller is a standard HTTP API service; TLS is typically terminated by an
   - `deployments/kubernetes/controller/base/controller-secret.yaml` (`dnssec-master-key-b64`)
   - `deployments/kubernetes/controller/base/controller.yaml` (API keys, etcd endpoints)
   - (Optional) `deployments/kubernetes/controller/examples/ingress.yaml` (ingress host/class; TLS at ingress)
-
-**Docker Compose (Controller + MySQL example)**:
-- Example compose file: `deployments/compose/controller-mysql/docker-compose.yaml`
-- Run:
-  ```bash
-  export ARCA_DNS_API_KEY="$(openssl rand -hex 32)"
-  export ARCA_DNS_API_KEY_HASH="sha256:$(printf '%s' "$ARCA_DNS_API_KEY" | sha256sum | awk '{print $1}')"
-  export ARCA_DNS_AGENT_API_KEY="$(openssl rand -hex 32)"
-  export ARCA_DNS_AGENT_API_KEY_HASH="sha256:$(printf '%s' "$ARCA_DNS_AGENT_API_KEY" | sha256sum | awk '{print $1}')"
-  export ARCA_DNS_DNSSEC_MASTER_KEY_B64="$(openssl rand -base64 32)"
-  export ARCA_DNS_API_ARTIFACT_SIGNATURE_KEY="$(openssl rand -base64 32)"
-
-  docker compose -f deployments/compose/controller-mysql/docker-compose.yaml --project-directory . up -d
-  ```
 
 **DEB/RPM packages**:
 - Packaging assets live under `packaging/` and are built via `.goreleaser.yaml`.
@@ -363,7 +269,7 @@ Contributing guide: [docs/contributing.md](docs/contributing.md)
 ```bash
 curl -X POST http://localhost:8080/api/v1/zones \
   -H "Content-Type: application/json" \
-  -H "X-API-Key: your-api-key" \
+  -H "X-API-Key: $ARCA_DNS_API_KEY" \
   -d '{
     "name": "example.com",
     "soa": {
@@ -386,7 +292,7 @@ curl -X POST http://localhost:8080/api/v1/zones \
 ```bash
 curl -X POST http://localhost:8080/api/v1/zones/raw \
   -H "Content-Type: text/plain" \
-  -H "X-API-Key: your-api-key" \
+  -H "X-API-Key: $ARCA_DNS_API_KEY" \
   --data-binary @example.com.zone
 ```
 
@@ -394,7 +300,7 @@ curl -X POST http://localhost:8080/api/v1/zones/raw \
 
 ```bash
 BASE="http://localhost:8080/api/v1"
-API_KEY="your-api-key" # only if auth is enabled
+API_KEY="$ARCA_DNS_API_KEY"
 
 etag="$(curl -sI "${BASE}/zones/example.com." -H "X-API-Key: ${API_KEY}" | awk -F': ' 'tolower($1)=="etag"{print $2}' | tr -d '\r')"
 
@@ -479,6 +385,7 @@ arca-dns/
 
 ## Documentation
 
+- [Upgrade guide](docs/upgrade.md)
 - [Architecture](docs/architecture.md)
 - [Deployment Guide](docs/deployment.md)
 - [API Reference](docs/api.md)

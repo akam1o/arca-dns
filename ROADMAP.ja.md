@@ -13,7 +13,7 @@
   Agent は旧 `bird` 設定を拒否し、パッケージは FRR に依存します。`guard-routes`、
   Ansible、Kubernetes manifest も FRR のみに対応し、`bird_config` ステータスと
   BIRD 設定メトリクスを削除しました。
-  [更新時の注意点](README.ja.md#100-への更新時の注意点)と
+  [更新時の注意点](docs/upgrade.ja.md#100-への更新時の注意点)と
   [1.0 以前の移行・切り戻しガイド](docs/production-readiness.ja.md#10-以前の-bird-移行と切り戻し)を参照してください。
 - **FRR 障害検証：** Debian 13（FRR 10.3）と AlmaLinux 10.3（FRR 10.6.1、
   SELinux enforcing）で `bgpd`・`bfdd`・`zebra` の個別 SIGKILL 復旧を確認し、

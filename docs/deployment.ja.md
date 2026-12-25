@@ -71,9 +71,9 @@ controller の observability listener は既定で `127.0.0.1:9053` に bind し
 
 ```bash
 ADMIN_API_KEY="$(openssl rand -hex 32)"
-ADMIN_API_KEY_HASH="sha256:$(printf '%s' "$ADMIN_API_KEY" | sha256sum | awk '{print $1}')"
+ADMIN_API_KEY_HASH="sha256:$(printf '%s' "$ADMIN_API_KEY" | openssl dgst -sha256 | awk '{print $NF}')"
 AGENT_API_KEY="$(openssl rand -hex 32)"
-AGENT_API_KEY_HASH="sha256:$(printf '%s' "$AGENT_API_KEY" | sha256sum | awk '{print $1}')"
+AGENT_API_KEY_HASH="sha256:$(printf '%s' "$AGENT_API_KEY" | openssl dgst -sha256 | awk '{print $NF}')"
 SHARED_SIGNATURE_KEY="$(openssl rand -base64 32)"
 
 printf 'raw admin api key: %s\n' "$ADMIN_API_KEY"
@@ -374,11 +374,12 @@ Compose 例は `deployments/compose/controller-mysql/docker-compose.yaml` にあ
 
 ```bash
 export ARCA_DNS_API_KEY="$(openssl rand -hex 32)"
-export ARCA_DNS_API_KEY_HASH="sha256:$(printf '%s' "$ARCA_DNS_API_KEY" | sha256sum | awk '{print $1}')"
+export ARCA_DNS_API_KEY_HASH="sha256:$(printf '%s' "$ARCA_DNS_API_KEY" | openssl dgst -sha256 | awk '{print $NF}')"
 export ARCA_DNS_AGENT_API_KEY="$(openssl rand -hex 32)"
-export ARCA_DNS_AGENT_API_KEY_HASH="sha256:$(printf '%s' "$ARCA_DNS_AGENT_API_KEY" | sha256sum | awk '{print $1}')"
+export ARCA_DNS_AGENT_API_KEY_HASH="sha256:$(printf '%s' "$ARCA_DNS_AGENT_API_KEY" | openssl dgst -sha256 | awk '{print $NF}')"
 export ARCA_DNS_DNSSEC_MASTER_KEY_B64="$(openssl rand -base64 32)"
 export ARCA_DNS_API_ARTIFACT_SIGNATURE_KEY="$(openssl rand -base64 32)"
+export ARCA_DNS_OBSERVABILITY_AUTH_TOKEN="$(openssl rand -base64 32)"
 ```
 
 起動:
@@ -391,6 +392,8 @@ docker compose \
 ```
 
 Compose 例は MySQL 初期化時に `migrations/mysql/000001_initial_schema.up.sql` を読み込みます。既存の `mysql_data` volume がある場合、MySQL の `/docker-entrypoint-initdb.d` は再実行されません。スキーマを入れ直す検証では volume を作り直してください。
+
+**注意:** `down -v` は MySQL のデータとコントローラの鍵・成果物を削除します。通常の停止には `down` を使用してください。
 
 ```bash
 docker compose \

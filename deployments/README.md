@@ -33,11 +33,12 @@ Example:
 
 ```bash
 export ARCA_DNS_API_KEY="$(openssl rand -hex 32)"
-export ARCA_DNS_API_KEY_HASH="sha256:$(printf '%s' "$ARCA_DNS_API_KEY" | sha256sum | awk '{print $1}')"
+export ARCA_DNS_API_KEY_HASH="sha256:$(printf '%s' "$ARCA_DNS_API_KEY" | openssl dgst -sha256 | awk '{print $NF}')"
 export ARCA_DNS_AGENT_API_KEY="$(openssl rand -hex 32)"
-export ARCA_DNS_AGENT_API_KEY_HASH="sha256:$(printf '%s' "$ARCA_DNS_AGENT_API_KEY" | sha256sum | awk '{print $1}')"
+export ARCA_DNS_AGENT_API_KEY_HASH="sha256:$(printf '%s' "$ARCA_DNS_AGENT_API_KEY" | openssl dgst -sha256 | awk '{print $NF}')"
 export ARCA_DNS_DNSSEC_MASTER_KEY_B64="$(openssl rand -base64 32)"
 export ARCA_DNS_API_ARTIFACT_SIGNATURE_KEY="$(openssl rand -base64 32)"
+export ARCA_DNS_OBSERVABILITY_AUTH_TOKEN="$(openssl rand -base64 32)"
 
 docker compose \
   -f deployments/compose/controller-mysql/docker-compose.yaml \
@@ -46,6 +47,8 @@ docker compose \
 ```
 
 The MySQL service mounts `migrations/mysql/000001_initial_schema.up.sql` into `/docker-entrypoint-initdb.d`, so the schema is applied only when the `mysql_data` volume is first initialized. For a clean local reset:
+
+**Warning:** `down -v` deletes both the MySQL data and the controller keys and artifacts. Use `down` for a normal shutdown.
 
 ```bash
 docker compose \

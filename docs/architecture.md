@@ -378,7 +378,7 @@ See [configuration and migration](operations.md#per-prefix-routing).
 
 ## Technology Stack
 
-**Languages**: Go 1.21+
+**Language**: Go (see [go.mod](../go.mod) for the minimum version)
 
 **Dependencies**:
 - `miekg/dns`: DNS protocol library

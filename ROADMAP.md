@@ -14,7 +14,7 @@ routes during a controller outage.
   removed. Agents reject legacy `bird` configuration, packages depend on FRR,
   and `guard-routes`, Ansible and Kubernetes manifests use FRR only. The
   `bird_config` status field and BIRD configuration metrics were removed.
-  See the [upgrade notes](README.md#upgrading-to-100) and the
+  See the [upgrade notes](docs/upgrade.md#upgrading-to-100) and the
   [pre-1.0 migration and rollback guide](docs/production-readiness.md#pre-10-bird-migration-and-rollback).
 - **FRR outage validation:** independent `bgpd`, `bfdd` and `zebra` SIGKILL
   recovery was verified on Debian 13 (FRR 10.3) and AlmaLinux 10.3 (FRR 10.6.1,

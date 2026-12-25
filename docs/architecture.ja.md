@@ -372,7 +372,7 @@ FRR `network` statement と独立した障害・復旧カウンターを使い�
 
 ## 技術スタック
 
-**Languages**: Go 1.21+
+**言語**: Go（必要なバージョンは [go.mod](../go.mod) を参照）
 
 **Dependencies**:
 - `miekg/dns`: DNS プロトコルライブラリ

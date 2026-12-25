@@ -72,9 +72,9 @@ The controller observability listener binds to `127.0.0.1:9053` by default. Heal
 
 ```bash
 ADMIN_API_KEY="$(openssl rand -hex 32)"
-ADMIN_API_KEY_HASH="sha256:$(printf '%s' "$ADMIN_API_KEY" | sha256sum | awk '{print $1}')"
+ADMIN_API_KEY_HASH="sha256:$(printf '%s' "$ADMIN_API_KEY" | openssl dgst -sha256 | awk '{print $NF}')"
 AGENT_API_KEY="$(openssl rand -hex 32)"
-AGENT_API_KEY_HASH="sha256:$(printf '%s' "$AGENT_API_KEY" | sha256sum | awk '{print $1}')"
+AGENT_API_KEY_HASH="sha256:$(printf '%s' "$AGENT_API_KEY" | openssl dgst -sha256 | awk '{print $NF}')"
 SHARED_SIGNATURE_KEY="$(openssl rand -base64 32)"
 
 printf 'raw admin api key: %s\n' "$ADMIN_API_KEY"
@@ -382,11 +382,12 @@ Prepare secrets first:
 
 ```bash
 export ARCA_DNS_API_KEY="$(openssl rand -hex 32)"
-export ARCA_DNS_API_KEY_HASH="sha256:$(printf '%s' "$ARCA_DNS_API_KEY" | sha256sum | awk '{print $1}')"
+export ARCA_DNS_API_KEY_HASH="sha256:$(printf '%s' "$ARCA_DNS_API_KEY" | openssl dgst -sha256 | awk '{print $NF}')"
 export ARCA_DNS_AGENT_API_KEY="$(openssl rand -hex 32)"
-export ARCA_DNS_AGENT_API_KEY_HASH="sha256:$(printf '%s' "$ARCA_DNS_AGENT_API_KEY" | sha256sum | awk '{print $1}')"
+export ARCA_DNS_AGENT_API_KEY_HASH="sha256:$(printf '%s' "$ARCA_DNS_AGENT_API_KEY" | openssl dgst -sha256 | awk '{print $NF}')"
 export ARCA_DNS_DNSSEC_MASTER_KEY_B64="$(openssl rand -base64 32)"
 export ARCA_DNS_API_ARTIFACT_SIGNATURE_KEY="$(openssl rand -base64 32)"
+export ARCA_DNS_OBSERVABILITY_AUTH_TOKEN="$(openssl rand -base64 32)"
 ```
 
 Start:
@@ -399,6 +400,8 @@ docker compose \
 ```
 
 The Compose example loads `migrations/mysql/000001_initial_schema.up.sql` during MySQL initialization. If a `mysql_data` volume already exists, MySQL will not rerun `/docker-entrypoint-initdb.d`. Recreate the volume when you need a clean schema:
+
+**Warning:** `down -v` deletes both the MySQL data and the controller keys and artifacts. Use `down` for a normal shutdown.
 
 ```bash
 docker compose \
