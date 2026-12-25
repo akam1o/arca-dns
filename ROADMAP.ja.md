@@ -23,6 +23,11 @@
   チェックポイント復旧、Ansible 再実行時の変更 0 件、物理ハードウェア向けの
   推奨受入チェックリストを
   [本番運用に向けた整備と経路制御の移行](docs/production-readiness.ja.md)に公開しました。
+- **Unbound キャッシュ構成の修正（v1.0.1）：** 生成 stub-zone ファイルを専用の
+  include ディレクトリへ移動し、`local-zone transparent`・`domain-insecure`・
+  `stub-prime: no` を追加しました。起動時に実効 `edns-buffer-size` と
+  `do-not-query-localhost` を検証します。
+  [1.0.1 更新時の注意点](docs/upgrade.ja.md#101-への更新時の注意点)を参照してください。
 
 ### 検証範囲
 
@@ -37,5 +42,6 @@
 | systemd 上の FRR 10.3・10.6.1 | IPv4/IPv6 BGP と BFD、Debian 13・AlmaLinux 10.3 両方での `bgpd`・`bfdd`・`zebra` 個別 SIGKILL 復旧、receiver の経路撤回とローカル DNS 継続 | |
 | BIRD→FRR 移行・切り戻し | Debian 13・AlmaLinux 10.3 サイトを IPv4/IPv6 BGP・BFD 付き FRR へ移行し、BIRD へ切り戻し、再度 FRR へ移行。手順は[本番運用に向けた整備](docs/production-readiness.ja.md)に公開 | |
 | BIRD 廃止（v1.0.0） | 候補版 agent が旧 BIRD YAML を拒否し、Debian 13・AlmaLinux 10.3 で FRR の IPv4/IPv6 BFD 経路と DNS を維持、`bird_config` と BIRD 設定メトリクスを削除 | |
+| Unbound キャッシュ構成（v1.0.1） | 専用ディレクトリの stub ファイル include、loopback 向け `do-not-query-localhost: no`、実効 EDNS 1232、transparent local-zone を Debian 13（キャッシュヒットと更新 flush）・AlmaLinux 10.3 SELinux で検証 | |
 | [K3s 2 ノード](deployments/lab/README.md#v0100-routing-reliability-and-observability-lab) | FRR デーモン再起動とソケット再作成からの Pod 交換なし復旧、BIRD サイトでの BFD 損失・収束 | |
 | デュアルスタック Anycast / 監視 / IPv6 | デュアルスタック UDP・TCP Anycast、片系撤回、BFD 損失・収束、実環境アラートと promtool テスト、IPv6 DNS 実通信 | |

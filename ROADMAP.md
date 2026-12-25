@@ -26,6 +26,11 @@ routes during a controller outage.
   tested BIRD-to-FRR migration/rollback steps, offline reboot and
   corrupt-checkpoint recovery, Ansible zero-change replay and a recommended
   operator acceptance checklist for physical hardware.
+- **Unbound cache setup fix (v1.0.1):** generated stub-zone files moved to a
+  dedicated included directory, generated configs add `local-zone transparent`,
+  `domain-insecure` and `stub-prime: no`, and startup validates effective
+  `edns-buffer-size` and `do-not-query-localhost` settings. See the
+  [1.0.1 upgrade notes](docs/upgrade.md#upgrading-to-101).
 
 ### Validation coverage
 
@@ -40,5 +45,6 @@ routes during a controller outage.
 | FRR 10.3 and 10.6.1 on systemd | IPv4/IPv6 BGP and BFD; independent `bgpd`, `bfdd` and `zebra` SIGKILL recovery on both Debian 13 and AlmaLinux 10.3 with receiver withdrawal and local DNS continuity | |
 | BIRD to FRR migration/rollback | Debian 13 and AlmaLinux 10.3 sites migrated to FRR with IPv4/IPv6 BGP and BFD, rolled back to BIRD, and migrated again; procedure published in the [production-readiness guide](docs/production-readiness.md) | |
 | BIRD removal (v1.0.0) | Candidate agent rejected legacy BIRD YAML, kept FRR IPv4/IPv6 BFD routing and DNS healthy, and removed `bird_config`/BIRD config metrics on Debian 13 and AlmaLinux 10.3 | |
+| Unbound cache setup (v1.0.1) | Generated stub files included from a dedicated directory; loopback `do-not-query-localhost: no`, effective EDNS 1232 and transparent local-zone validated on Debian 13 (cache hits and update flush) and AlmaLinux 10.3 SELinux | |
 | [Two-node K3s lab](deployments/lab/README.md#v0100-routing-reliability-and-observability-lab) | Live FRR daemon restart and socket replacement recovery without Pod replacement; BFD loss and convergence with BIRD sites | |
 | Dual-stack Anycast / Monitoring / IPv6 | Dual-stack UDP/TCP Anycast, per-family withdrawal, BFD loss/convergence; live alerts and promtool tests; end-to-end IPv6 DNS | |

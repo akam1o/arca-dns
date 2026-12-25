@@ -4,7 +4,34 @@ English | [日本語](upgrade.ja.md)
 
 If you are skipping releases, review each version after your current one in chronological order.
 
-[0.9.0](#upgrading-to-090) · [0.10.0](#upgrading-to-0100) · [0.11.0](#upgrading-to-0110) · [0.12.0](#upgrading-to-0120) · [1.0.0](#upgrading-to-100)
+[0.9.0](#upgrading-to-090) · [0.10.0](#upgrading-to-0100) · [0.11.0](#upgrading-to-0110) · [0.12.0](#upgrading-to-0120) · [1.0.0](#upgrading-to-100) · [1.0.1](#upgrading-to-101)
+
+## Upgrading to 1.0.1
+
+This patch fixes the Unbound caching setup; configurations that do not enable
+`unbound` need no changes.
+
+- Generated stub-zone files now live in a dedicated directory
+  (`unbound.stub_zone.directory`, default `<unbound.config_path dir>/arca-dns`,
+  normally `/etc/unbound/arca-dns`). Add this include to `unbound.conf` (or an
+  included file):
+  ```conf
+  include-toplevel: "/etc/unbound/arca-dns/*.conf"
+  ```
+  Remove old `stub-zone-*.conf` files from the parent directory after
+  upgrading. The agent creates the new directory at startup if missing; ensure
+  it is readable by the Unbound service user (on SELinux hosts, apply the
+  normal Unbound config context, for example `restorecon -R /etc/unbound/arca-dns`).
+- For a loopback `unbound.stub_zone.nsd_address` (default `127.0.0.1`), set
+  `server.do-not-query-localhost: no` in `unbound.conf`; otherwise Unbound
+  rejects the local stub target. Also keep `server.edns-buffer-size: 1232`.
+  The agent now validates both effective settings with `unbound-checkconf -o`
+  at startup and exits with a clear error if they are missing or wrong.
+- Generated per-zone files now include `local-zone: "<zone>" transparent`,
+  `domain-insecure: "<zone>"` and `stub-prime: no` so built-in local zones
+  (such as `test.`) and undelegated local zones do not return NXDOMAIN or
+  SERVFAIL. RRSIGs are still returned to clients. See
+  [NSD + Unbound cache setup](deployment.md#nsd--unbound-cache-setup).
 
 ## Upgrading to 1.0.0
 

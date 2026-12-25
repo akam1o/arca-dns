@@ -4,7 +4,32 @@
 
 複数のバージョンをまたぐ場合は、現在のバージョンより後の変更を古い順に確認してください。
 
-[0.9.0](#090-への更新時の注意点) · [0.10.0](#0100-への更新時の注意点) · [0.11.0](#0110-への更新時の注意点) · [0.12.0](#0120-への更新時の注意点) · [1.0.0](#100-への更新時の注意点)
+[0.9.0](#090-への更新時の注意点) · [0.10.0](#0100-への更新時の注意点) · [0.11.0](#0110-への更新時の注意点) · [0.12.0](#0120-への更新時の注意点) · [1.0.0](#100-への更新時の注意点) · [1.0.1](#101-への更新時の注意点)
+
+## 1.0.1 への更新時の注意点
+
+Unbound キャッシュ構成の修正です。`unbound` を有効にしていない構成では変更不要です。
+
+- 生成する stub-zone ファイルを専用ディレクトリへ移しました
+  （`unbound.stub_zone.directory`、未指定時は `<unbound.config_path のディレクトリ>/arca-dns`、
+  通常は `/etc/unbound/arca-dns`）。`unbound.conf`（または include 先）に次を追加します。
+  ```conf
+  include-toplevel: "/etc/unbound/arca-dns/*.conf"
+  ```
+  更新後、親ディレクトリに残った旧 `stub-zone-*.conf` は削除してください。
+  agent は起動時に新しいディレクトリを自動作成しますが、Unbound サービスユーザーが
+  読める必要があります。SELinux 環境では通常の Unbound 設定コンテキストを適用します
+  （例: `restorecon -R /etc/unbound/arca-dns`）。
+- `unbound.stub_zone.nsd_address` が loopback（既定 `127.0.0.1`）の場合は
+  `unbound.conf` に `server.do-not-query-localhost: no` を設定してください。
+  未設定だと Unbound がローカル stub 宛先への問い合わせを拒否します。
+  `server.edns-buffer-size: 1232` も維持してください。agent は起動時に
+  `unbound-checkconf -o` で実効値を検証し、不足・不一致時は明確なエラーで停止します。
+- 生成するゾーン別ファイルに `local-zone: "<zone>" transparent`、
+  `domain-insecure: "<zone>"`、`stub-prime: no` を追加しました。`.test` などの
+  組み込み local-zone や未委任のローカルゾーンで NXDOMAIN/SERVFAIL にならず、
+  RRSIG はクライアントへ返されます。詳細は
+  [NSD + Unbound キャッシュ構成](deployment.ja.md#nsd--unbound-キャッシュ構成)を参照してください。
 
 ## 1.0.0 への更新時の注意点
 
