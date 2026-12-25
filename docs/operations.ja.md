@@ -310,24 +310,27 @@ arca-dns-controller dnssec export-ds --zone example.com. --format json
 
 ### 鍵ローテーション
 
-現在のリリースでは自動鍵ローテーションは未実装です。DNSSEC scheduler は署名期限前の再署名を行いますが、新しい KSK/ZSK は生成しません。
+`dnssec.rollover_enabled` と `dnssec.scheduler_enabled` を有効にすると、
+スケジュールされた鍵ロールオーバーを利用できます。leader に選出された scheduler が
+ZSK ロールオーバーを自動で進め、KSK ロールオーバーは `await_ds` で停止して
+運用者が親ゾーンの新 DS を確認するまで待機します。
 
-**手動ローテーション**:
 ```bash
-# 先に maintenance window に入り、DNSSEC scheduler と zone/record 書き込みを止める。
-# --activate-now は新しい KSK/ZSK を即 active にすることを明示的に確認する。
-arca-dns-controller dnssec generate-keys --zone example.com. --rotate --activate-now
+# フェーズ、公開中の鍵タグ、完了時刻を確認する
+arca-dns-controller dnssec rollover status --zone example.com.
 
-# 新しい DS を出力する
-arca-dns-controller dnssec export-ds --zone example.com.
+# await_ds 中に新しい KSK の DS を出力する
+arca-dns-controller dnssec export-ds --zone example.com. --key-tag <new-tag>
 
-# 親ゾーンに新 DS を提出し、伝播までは旧 DS も維持する。
-# その後 docs/dnssec.ja.md の手順に従って再署名を発生させる。
-# 新 DS が見えて再署名が成功してから scheduler と書き込みを再開する。
-
-# 旧署名の期限切れ後、inactive な鍵ファイルを削除する
-arca-dns-controller dnssec remove-old-keys --zone example.com.
+# 親ゾーンが新 DS を公開した後（旧 DS は維持）、確認する
+arca-dns-controller dnssec rollover confirm-ds --zone example.com.
 ```
+
+ロールオーバーのフェーズ、中断復旧（`needs_resign`）、`dnssec rollover start/complete`、
+`dnssec verify-zone` によるチェーン検証は
+[DNSSEC 管理](dnssec.ja.md#鍵ローテーション)を参照してください。
+`generate-keys --rotate --activate-now` は二重署名期間を設けずに新しい鍵を即時
+有効化するため、緊急時手順としてのみ残しています。
 
 ### DNSSEC を検証する
 
@@ -343,6 +346,12 @@ delv example.com. @agent-ip
 
 # Validation with unbound-host
 unbound-host -C /etc/unbound/unbound.conf -v example.com
+
+# ダウンロードした署名済み成果物で親 DS → DNSKEY → 全 RRSIG を検証する
+curl -sS -H "X-API-Key: ${API_KEY}" \
+  "http://controller:8080/api/v1/zones/example.com./signed" > example.com.signed
+arca-dns-controller dnssec verify-zone \
+  --zone example.com. --signed-file example.com.signed --ds-file ds.txt
 ```
 
 ## バックアップと復旧

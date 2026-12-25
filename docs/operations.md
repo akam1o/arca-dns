@@ -313,24 +313,28 @@ arca-dns-controller dnssec export-ds --zone example.com. --format json
 
 ### Key Rotation
 
-Automated key rotation is not implemented in the current release. The DNSSEC scheduler re-signs zones before signatures expire, but it does not create new KSK/ZSK material.
+Scheduled key rollover is available when `dnssec.rollover_enabled` and
+`dnssec.scheduler_enabled` are true. The leader-elected scheduler advances
+ZSK rollovers automatically and pauses KSK rollovers in `await_ds` until the
+operator confirms the new parent DS:
 
-**Manual rotation**:
 ```bash
-# Enter a maintenance window first: pause DNSSEC scheduling and zone/record writes.
-# --activate-now confirms that the new KSK/ZSK should become active immediately.
-arca-dns-controller dnssec generate-keys --zone example.com. --rotate --activate-now
+# Inspect phase, published key tags and completion timestamps
+arca-dns-controller dnssec rollover status --zone example.com.
 
-# Export new DS records
-arca-dns-controller dnssec export-ds --zone example.com.
+# Export the new KSK DS during await_ds
+arca-dns-controller dnssec export-ds --zone example.com. --key-tag <new-tag>
 
-# Submit the new DS at the parent zone and keep the old DS until propagation.
-# Then trigger re-signing as described in docs/dnssec.md.
-# Resume scheduling and writes only after the new DS is visible and re-signing succeeds.
-
-# After old signatures expire, remove inactive key files
-arca-dns-controller dnssec remove-old-keys --zone example.com.
+# After the parent publishes the new DS (keeping the old DS), confirm it
+arca-dns-controller dnssec rollover confirm-ds --zone example.com.
 ```
+
+See [DNSSEC Management](dnssec.md#key-rotation) for rollover phases, crash
+recovery (`needs_resign`), `dnssec rollover start/complete`, and chain
+verification with `dnssec verify-zone`. The immediate
+`generate-keys --rotate --activate-now` command remains available only as an
+emergency procedure because it activates new keys without a double-signature
+window.
 
 ### Verifying DNSSEC
 
@@ -346,6 +350,12 @@ delv example.com. @agent-ip
 
 # Validation with unbound-host
 unbound-host -C /etc/unbound/unbound.conf -v example.com
+
+# Verify parent DS -> DNSKEY -> all RRSIGs from a downloaded signed artifact
+curl -sS -H "X-API-Key: ${API_KEY}" \
+  "http://controller:8080/api/v1/zones/example.com./signed" > example.com.signed
+arca-dns-controller dnssec verify-zone \
+  --zone example.com. --signed-file example.com.signed --ds-file ds.txt
 ```
 
 ## Backup and Recovery

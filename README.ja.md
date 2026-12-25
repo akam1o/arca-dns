@@ -89,8 +89,8 @@ BIRD サポートを廃止し、経路制御 backend は FRR のみになりま�
   FRR VTY ソケットを参照します。公開 Prometheus ルールを使う場合は、Agent が
   `/run/frr` を辿り `bgpd.vty`・`bfdd.vty`・`zebra.vty` にアクセスできるように
   してください。
-- BIRD Agent は BIRD 再起動後に管理対象の static protocol を復元するようになりました。
-  設定変更は不要です。
+- 履歴: BIRD Agent は BIRD 再起動後に管理対象の static protocol を復元していました。
+  BIRD は 1.0.0 で廃止されました。
 - 任意の監視資産を
   [`deployments/monitoring`](deployments/monitoring/README.ja.md) に追加しました。
   Prometheus ルール、Grafana ダッシュボード、スクレイプ例があります。
@@ -100,14 +100,11 @@ BIRD サポートを廃止し、経路制御 backend は FRR のみになりま�
 
 ## 0.9.0 への更新時の注意点
 
-新規導入の既定は FRRouting（FRR）です。経路制御は明示的に有効化します。
-既存の `bird.enabled: true` は引き続き BIRD を選択します。BIRD は非推奨で、将来廃止予定です。
-移行時は 1 台ずつメンテナンスにし、対向での撤回を確認して旧 Agent と BIRD を停止します。
-FRR にピア、明示的な広告フィルター、各 VIP に一致するローカル経路を用意してください。
-`bird` を下記の `routing` に置き換え、[ホスト監視](deployments/route-guard/README.ja.md)と
-[Pod マウント](deployments/kubernetes/agent/README.ja.md)も変更します。再起動後、DNS と
-対向での経路受信を確認してから次に進みます。Agent はデフォルト VRF の専用 `network` 文を
-実行時に操作します。起動設定に記述せず、広告中の running-config を保存しないでください。
+0.9.0 では新規導入の既定が FRRouting（FRR）になりました。経路制御は明示的に有効化します。
+当時は既存の `bird.enabled: true` が BIRD を選択できましたが、BIRD は 1.0.0 で廃止されました。
+1.0.0 への更新前に[1.0 以前の移行ガイド](docs/production-readiness.ja.md#10-以前の-bird-移行と切り戻し)を参照してください。
+Agent はデフォルト VRF の専用 `network` 文を実行時に操作します。起動設定に記述せず、
+広告中の running-config を保存しないでください。
 
 ## 概要
 
@@ -115,7 +112,7 @@ arca-dns は、大規模な DNS デプロイメント向けに以下の機能を
 
 - **分割アーキテクチャ**: コントロールプレーン（管理/署名）とデータプレーン（配布/ルーティング）を分離
 - **BGP Anycast + ECMP**: 等コストマルチパス（ECMP）による水平スケーリング
-- **DNSSEC**: 中央署名と自動鍵管理
+- **DNSSEC**: 中央署名、定期鍵ロールオーバー、チェーン検証、鍵管理
 - **差し替え可能なバックエンド**: ゾーン格納に SQLite（既定）/ PostgreSQL / MySQL / Git / etcd を利用可能
 - **高性能**: 高スループットな運用を想定
 - **可観測性**: DNSTap のバイナリログと Prometheus メトリクス
@@ -131,7 +128,7 @@ arca-dns は、大規模な DNS デプロイメント向けに以下の機能を
 ### データプレーン: `arca-dns-agent`
 - コントローラからのゾーン同期
 - プラグインインターフェイスによる DNS サーバーオーケストレーション（NSD / Unbound）
-- FRR または BIRD によるヘルスチェック付き BGP 経路制御
+- FRR によるヘルスチェック付き BGP 経路制御
 - DNSTap ロギングと Prometheus メトリクス
 - 自動フェイルオーバーと復旧
 
@@ -180,7 +177,7 @@ arca-dns は、大規模な DNS デプロイメント向けに以下の機能を
 エージェントは systemd または Kubernetes DaemonSet からホストの DNS と経路制御デーモンを操作します。
 
 **DEB/RPM パッケージ（推奨）**:
-1. NSD、Unbound と FRR（`frr`、`bgpd` を有効化）または BIRD（Debian/Ubuntu は `bird2`）を導入します。
+1. NSD、Unbound と FRR（`frr`、`bgpd` を有効化）を導入します。
 2. `arca-dns` パッケージ（agent + controller バイナリ同梱）をインストール。
 3. `/etc/arca-dns/agent.yaml` を設定（`configs/agent.example.yaml` をベースにする）。
 4. サービス起動: `systemctl enable --now arca-dns-agent`
@@ -453,7 +450,8 @@ arca-dns/
 │   └── protocol/                # API protocols
 ├── internal/
 │   ├── agent/
-│   │   ├── bird/                # BIRD BGP control
+│   │   ├── frr/                 # FRR BGP control
+│   │   ├── routing/             # Health-to-routing state machine
 │   │   ├── nsd/                 # NSD orchestration
 │   │   ├── dnstap/              # DNSTap logging
 │   │   └── sync/                # Zone synchronization
@@ -473,7 +471,10 @@ arca-dns/
 - [API リファレンス](docs/api.ja.md)
 - [運用ガイド](docs/operations.ja.md)
 - [DNSSEC 管理](docs/dnssec.ja.md)
+- [本番運用に向けた整備と経路制御の移行](docs/production-readiness.ja.md)
+- [負荷・反映時間テスト](deployments/loadtest/README.ja.md)
 - [パッケージング](docs/packaging.ja.md)
+- [ロードマップ](ROADMAP.ja.md)
 
 ## コントリビュート
 
@@ -489,7 +490,7 @@ Apache License 2.0
 
 ## ロードマップ
 
-ロードマップは GitHub の issue / milestones で管理しています。
+提供済み機能と今後の計画は [ROADMAP.ja.md](ROADMAP.ja.md) を参照してください。
 
 ## サポート
 

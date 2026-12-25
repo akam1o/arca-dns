@@ -95,8 +95,8 @@ Routing configuration is unchanged. Upgrade the controller and agents normally.
   `routing.socket_path` for metrics. Ensure the agent can traverse `/run/frr`
   and access `bgpd.vty`, `bfdd.vty` and `zebra.vty` when using the published
   Prometheus rules.
-- BIRD agents now restore their managed static protocols after a BIRD restart;
-  no configuration change is required.
+- Historical note: BIRD agents restored their managed static protocols after a
+  BIRD restart. BIRD was removed in 1.0.0.
 - Optional monitoring assets are in
   [`deployments/monitoring`](deployments/monitoring/README.md): Prometheus
   rules, a Grafana dashboard and a scrape example.
@@ -106,16 +106,14 @@ Routing configuration is unchanged. Upgrade the controller and agents normally.
 
 ## Upgrading to 0.9.0
 
-FRRouting (FRR) is the default for new deployments. Routing remains opt-in.
-Existing `bird.enabled: true` configurations continue to select BIRD, which
-is deprecated and planned for removal. To migrate, drain one node at a time,
-verify withdrawal at the peer, stop the old agent and BIRD, and configure
-FRR peers, explicit export filters and a matching local route for each VIP.
-Remove `bird`, set `routing` as below and update the [host guard](deployments/route-guard/README.md)
-and [Pod mounts](deployments/kubernetes/agent/README.md) before restarting.
-Verify DNS and peer receipt before proceeding. FRR control uses the default
-VRF and dedicated runtime `network` statements. Never persist these statements
-in startup config or save running config while advertising.
+Routing remains opt-in.
+At 0.9.0, FRRouting (FRR) became the default for new deployments while
+existing `bird.enabled: true` configurations still selected BIRD. BIRD was
+later removed in 1.0.0; see the 1.0.0 notes above and the
+[pre-1.0 migration guide](docs/production-readiness.md#pre-10-bird-migration-and-rollback).
+FRR control uses the default VRF and dedicated runtime `network` statements.
+Never persist these statements in startup config or save running config while
+advertising.
 
 ## Overview
 
@@ -123,7 +121,7 @@ arca-dns is designed for large-scale DNS deployments with the following features
 
 - **Split Architecture**: Separate control plane (management/signing) and data plane (distribution/routing)
 - **BGP Anycast + ECMP**: Horizontal scaling with equal-cost multi-path routing
-- **DNSSEC**: Central signing with automated key management
+- **DNSSEC**: Central signing with scheduled key rollover, chain verification and key management
 - **Pluggable Backends**: SQLite (default), PostgreSQL, MySQL, Git, or etcd for zone storage
 - **High Performance**: Designed for high-throughput deployments
 - **Observability**: DNSTap binary logging and Prometheus metrics
@@ -139,7 +137,7 @@ arca-dns is designed for large-scale DNS deployments with the following features
 ### Data Plane: `arca-dns-agent`
 - Zone synchronization from controller
 - DNS server orchestration via plugin interfaces (NSD, Unbound)
-- Health-based BGP route control via FRR or BIRD
+- Health-based BGP route control via FRR
 - DNSTap logging and Prometheus metrics
 - Automatic failover and recovery
 
@@ -188,7 +186,7 @@ The controller is a standard HTTP API service; TLS is typically terminated by an
 The agent controls host DNS and routing daemons from systemd or a Kubernetes DaemonSet.
 
 **DEB/RPM packages (recommended)**:
-1. Install NSD, Unbound and FRR (`frr`, enable `bgpd`), or BIRD (`bird2` on Debian/Ubuntu).
+1. Install NSD, Unbound and FRR (`frr`, enable `bgpd`).
 2. Install `arca-dns` package (agent + controller binaries).
 3. Configure `/etc/arca-dns/agent.yaml` (based on `configs/agent.example.yaml`).
 4. Start service: `systemctl enable --now arca-dns-agent`
@@ -465,7 +463,8 @@ arca-dns/
 │   └── protocol/                # API protocols
 ├── internal/
 │   ├── agent/
-│   │   ├── bird/                # BIRD BGP control
+│   │   ├── frr/                 # FRR BGP control
+│   │   ├── routing/             # Health-to-routing state machine
 │   │   ├── nsd/                 # NSD orchestration
 │   │   ├── dnstap/              # DNSTap logging
 │   │   └── sync/                # Zone synchronization
@@ -485,7 +484,10 @@ arca-dns/
 - [API Reference](docs/api.md)
 - [Operations Guide](docs/operations.md)
 - [DNSSEC Management](docs/dnssec.md)
+- [Production Readiness and Routing Migration](docs/production-readiness.md)
+- [Load and Propagation Tests](deployments/loadtest/README.md)
 - [Packaging](docs/packaging.md)
+- [Roadmap](ROADMAP.md)
 
 ## Contributing
 
@@ -501,7 +503,7 @@ Apache License 2.0
 
 ## Roadmap
 
-Roadmap is tracked via GitHub issues/milestones.
+See [ROADMAP.md](ROADMAP.md) for shipped milestones and future plans.
 
 ## Support
 

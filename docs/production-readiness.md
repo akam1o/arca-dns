@@ -15,8 +15,8 @@ the legacy `bird` configuration block and requires `routing.backend: frr`.
 
 | Platform | Deployment | Routing | Status | Validation |
 | --- | --- | --- | --- | --- |
-| Debian 13 amd64 | DEB + systemd | FRR 10.3 | Supported | Package upgrade to 0.12.0, Ansible zero-change replay, independent `bgpd`/`bfdd`/`zebra` SIGKILL recovery, offline reboot with valid state |
-| AlmaLinux 10.3 x86_64 (SELinux enforcing) | RPM + systemd | FRR 10.6.1 | Supported | Package upgrade to 0.12.0, Ansible zero-change replay, independent `bgpd`/`bfdd`/`zebra` SIGKILL recovery, corrupt-checkpoint rejection and resync |
+| Debian 13 amd64 | DEB + systemd | FRR 10.3 | Supported | FRR upgrade through v0.12.0 and v1.0.0 candidate, Ansible zero-change replay, independent `bgpd`/`bfdd`/`zebra` SIGKILL recovery, offline reboot with valid state |
+| AlmaLinux 10.3 x86_64 (SELinux enforcing) | RPM + systemd | FRR 10.6.1 | Supported | FRR upgrade through v0.12.0 and v1.0.0 candidate, Ansible zero-change replay, independent `bgpd`/`bfdd`/`zebra` SIGKILL recovery, corrupt-checkpoint rejection and resync |
 | Debian 13 | K3s agent Pod with host NSD and FRR | FRR 10.3 | Supported with host integration mounts | Host `bgpd` restart without Pod replacement; full FRR stop alert firing/clearing (see the [v0.10 lab](../deployments/lab/README.md#v0100-routing-reliability-and-observability-lab)) |
 | Agent container / Docker Compose | Container | Sync-only by default; host routing only with mounted host binaries and sockets | Supported for sync-only; host routing requires integration | No native FRR daemon in the image |
 | Debian 13 / AlmaLinux 10.3 (pre-1.0) | DEB/RPM + systemd | BIRD 2.17.6 / 3.4.1 | Removed in v1.0.0 | Migrate to FRR before upgrading; BIRD-to-FRR migration and rollback tested on both sites |
@@ -49,6 +49,12 @@ In every case the agent kept serving DNS locally, the receiver withdrew the
 site's IPv4 and IPv6 paths while the daemon was unavailable, and both paths
 plus BFD returned after recovery. The K3s host-FRR checks above cover the
 Kubernetes deployment method.
+
+The v1.0.0 candidate (BIRD removed) was then installed on both agents: they
+kept FRR IPv4/IPv6 routing, BFD and DNS healthy, rejected the saved legacy BIRD
+YAML with `BIRD support was removed in v1.0.0`, and no longer exposed
+`bird_config` or `arca_dns_agent_bird_config_*`. Ansible replay reported
+`changed=0` on both hosts.
 
 ## Pre-1.0 BIRD migration and rollback
 

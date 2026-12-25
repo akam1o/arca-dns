@@ -14,14 +14,14 @@ FRR へ移行してください。v1.0.0 の agent は旧 `bird` 設定ブロッ
 
 | プラットフォーム | 導入方式 | 経路制御 | 状態 | 検証 |
 | --- | --- | --- | --- | --- |
-| Debian 13 amd64 | DEB + systemd | FRR 10.3 | 対応 | 0.12.0 へのパッケージ更新、Ansible 再実行で変更なし、`bgpd`/`bfdd`/`zebra` 個別 SIGKILL 復旧、正常状態でのオフライン再起動 |
-| AlmaLinux 10.3 x86_64（SELinux enforcing） | RPM + systemd | FRR 10.6.1 | 対応 | 0.12.0 へのパッケージ更新、Ansible 再実行で変更なし、`bgpd`/`bfdd`/`zebra` 個別 SIGKILL 復旧、破損チェックポイント拒否と再同期 |
+| Debian 13 amd64 | DEB + systemd | FRR 10.3 | 対応 | v0.12.0 と v1.0.0 候補版への FRR 更新、Ansible 再実行で変更なし、`bgpd`/`bfdd`/`zebra` 個別 SIGKILL 復旧、正常状態でのオフライン再起動 |
+| AlmaLinux 10.3 x86_64（SELinux enforcing） | RPM + systemd | FRR 10.6.1 | 対応 | v0.12.0 と v1.0.0 候補版への FRR 更新、Ansible 再実行で変更なし、`bgpd`/`bfdd`/`zebra` 個別 SIGKILL 復旧、破損チェックポイント拒否と再同期 |
 | Debian 13 | K3s Agent Pod + ホスト NSD/FRR | FRR 10.3 | ホスト連携マウント付きで対応 | Pod 交換なしのホスト `bgpd` 再起動、FRR 停止・復旧アラート（[v0.10 ラボ](../deployments/lab/README.md#v0100-routing-reliability-and-observability-lab)参照） |
 | Agent コンテナ / Docker Compose | コンテナ | 既定は同期専用。ホスト経路制御はホスト binary/socket のマウント時のみ | 同期専用は対応。ホスト経路制御は追加連携が必要 | image に FRR は含まれない |
 | Debian 13 / AlmaLinux 10.3（1.0 以前） | DEB/RPM + systemd | BIRD 2.17.6 / 3.4.1 | v1.0.0 で廃止 | 更新前に FRR へ移行。両サイトで BIRD→FRR 移行と切り戻しを検証 |
 | 物理ホスト | DEB/RPM + systemd | FRR | 対応（運用者受入） | 下記チェックリストを推奨。ハードウェア・NIC・ドライバ検証は運用者の責任 |
 
-表以外の OS バージョン、コンテナ内での経路制御、対応外プラットフォームの BIRD は
+表以外の OS バージョン、コンテナ内での経路制御、BIRD（v1.0.0 で廃止）は
 運用者の拡張として扱ってください。Ansible role は Debian/RedHat 系、systemd、
 Python 3 を前提とします。
 
@@ -46,6 +46,12 @@ agent の `/status`、FRR メトリクス、ローカル NSD を確認しまし�
 すべてのケースでローカル DNS は応答を続け、デーモン停止中は receiver が対象サイトの
 IPv4・IPv6 経路を撤回し、復旧後に両経路と BFD が戻りました。Kubernetes 導入方式は
 上記の K3s ホスト FRR 検証で確認しています。
+
+その後、BIRD を削除した v1.0.0 候補版を両 Agent に導入しました。FRR の IPv4/IPv6 経路、
+BFD、DNS は正常を維持し、保存済みの旧 BIRD YAML は
+`BIRD support was removed in v1.0.0` で拒否され、`bird_config` と
+`arca_dns_agent_bird_config_*` は公開されなくなりました。Ansible の再実行は両ホストで
+`changed=0` でした。
 
 ## 1.0 以前の BIRD 移行と切り戻し
 
